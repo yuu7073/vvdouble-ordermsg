@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>訂單訊息</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#F4F5F7;--card:#fff;--ink:#1F2430;--mute:#5B6372;--faint:#8A91A0;--line:#DDE1E7;--soft:#EEF0F4;--ok:#1B7F4B;--okbg:#E4F4EA;--warn:#B45309;--warnbg:#FDF0DC;--bad:#B42318;--badbg:#FCE8E6;--blue:#1D4ED8;--bluebg:#E6EEFE}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:12.5px/1.6 "Noto Sans TC",system-ui,-apple-system,"Segoe UI","Microsoft JhengHei",sans-serif}
+button{font:inherit;color:inherit;cursor:pointer}
+#app{display:none}
+.top{position:sticky;top:0;z-index:20;background:var(--card);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:12px;padding:10px 18px;flex-wrap:wrap}
+.brand{font-size:15px;font-weight:700;letter-spacing:.02em}
+.sp{flex:1}
+.seg{display:inline-flex;background:var(--soft);border-radius:9px;padding:3px;gap:2px}
+.seg button{border:0;background:transparent;border-radius:7px;padding:0 13px;height:28px;display:inline-flex;align-items:center;justify-content:center;line-height:1;color:var(--mute);font-weight:500}
+.seg button.on{background:var(--ink);color:#fff}
+.btn{border:1px solid var(--line);background:#fff;border-radius:8px;height:30px;padding:0 12px;display:inline-flex;align-items:center;justify-content:center;gap:6px;line-height:1;font-weight:500}
+.btn:hover{border-color:var(--ink)}
+.btn.pri{background:var(--ink);border-color:var(--ink);color:#fff}
+.btn.warn{background:var(--bad);border-color:var(--bad);color:#fff}
+.btn:disabled{opacity:.5;cursor:default}
+.btn svg{width:14px;height:14px;display:block}
+.who{color:var(--mute);font-size:12px}
+.pill{display:inline-flex;align-items:center;justify-content:center;height:22px;padding:0 9px;border-radius:999px;line-height:1;font-size:11.5px;font-weight:500;background:var(--soft);color:var(--mute);white-space:nowrap}
+.pill.ok{background:var(--okbg);color:var(--ok)}.pill.warn{background:var(--warnbg);color:var(--warn)}.pill.bad{background:var(--badbg);color:var(--bad)}.pill.blue{background:var(--bluebg);color:var(--blue)}.pill.ink{background:var(--ink);color:#fff}
+main{max-width:980px;margin:0 auto;padding:16px 18px 60px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 12px}
+.chips button{border:1px solid var(--line);background:#fff;border-radius:999px;height:28px;padding:0 11px;display:inline-flex;align-items:center;justify-content:center;gap:6px;line-height:1;color:var(--mute)}
+.chips button b{font-weight:700;color:var(--ink)}
+.chips button.on{background:var(--ink);border-color:var(--ink);color:#fff}.chips button.on b{color:#fff}
+.card{background:var(--card);border-radius:12px;box-shadow:0 1px 3px rgba(16,24,40,.08);padding:13px 15px;margin:0 0 10px}
+.card .hd{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 7px}
+.card .no{font-family:ui-monospace,Consolas,monospace;font-size:12px;font-weight:600;color:var(--ink);text-decoration:none}
+.card .no:hover{text-decoration:underline}
+.card .tm{color:var(--faint);font-size:11.5px}
+.card .tx{white-space:pre-wrap;word-break:break-word;font-size:13px}
+.card .rp{margin:10px 0 0;border:1px solid var(--line);border-radius:9px;padding:9px 11px;background:#FAFBFC}
+.card .rp .lb{font-size:11.5px;color:var(--mute);margin:0 0 4px}
+.card .rp .rt{white-space:pre-wrap;word-break:break-word;color:var(--ink);max-height:132px;overflow:auto}
+.card .ft{display:flex;align-items:center;gap:8px;margin:10px 0 0}
+.card .ft .msg{font-size:12px;color:var(--mute)}
+.link{border:0;background:none;padding:0;color:var(--mute);text-decoration:underline;font-size:12px}
+.thr{margin:10px 0 0;border-top:1px dashed var(--line);padding:9px 0 0;display:none}
+.thr .m{margin:0 0 7px;padding:6px 9px;border-radius:8px;background:var(--soft);white-space:pre-wrap;word-break:break-word;max-width:86%}
+.thr .m.me{background:#E9EEF8;margin-left:auto}.thr .m.note{background:#FFF7E0}
+.thr .m i{display:block;font-style:normal;font-size:11px;color:var(--faint)}
+.empty{color:var(--faint);text-align:center;padding:36px 0}
+.pager{display:flex;align-items:center;justify-content:center;gap:10px;margin:14px 0 0}
+.box{background:var(--card);border-radius:12px;box-shadow:0 1px 3px rgba(16,24,40,.08);padding:15px 16px;margin:0 0 12px}
+.box h3{font-size:13.5px;margin:0 0 10px}
+.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.sw{display:inline-flex;align-items:center;gap:7px;font-weight:500}
+.sw input{width:16px;height:16px;margin:0;accent-color:var(--ink)}
+.tp{border-top:1px solid var(--soft);padding:12px 0 0;margin:12px 0 0}
+.tp .nm{font-weight:700}
+.tp textarea{display:block;width:100%;min-height:92px;margin:8px 0 0;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font:inherit;font-size:13px;color:var(--ink);resize:vertical;background:#fff}
+.tp textarea:focus{outline:none;border-color:var(--ink)}
+.hint{color:var(--faint);font-size:11.5px}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--soft);font-size:12px;white-space:nowrap}
+th{color:var(--mute);font-weight:500}
+.err{color:var(--bad)}
+</style>
+</head>
+<body>
+
+<!-- VV 帳號登入（vvdouble-shopline 每人一組帳號；後端查名單與工具權限） -->
+<style>
+#vvGate{position:fixed;inset:0;z-index:99999;background:#F4F5F7;display:flex;align-items:center;justify-content:center;font-family:"Noto Sans TC",system-ui,-apple-system,"Segoe UI",sans-serif;color:#1F2430}
+#vvGate.off{display:none}
+#vvGate .g-card{background:#fff;border-radius:12px;box-shadow:0 1px 3px rgba(16,24,40,.08);padding:26px 24px;width:min(340px,90vw)}
+#vvGate .g-t{font-size:15px;font-weight:700;margin:0 0 14px}
+#vvGate input{display:block;width:100%;box-sizing:border-box;font:inherit;font-size:13px;padding:9px 11px;border:1px solid #DDE1E7;border-radius:8px;margin:0 0 9px;background:#fff;color:#1F2430}
+#vvGate input:focus{outline:none;border-color:#1F2430}
+#vvGate .g-btn{display:block;width:100%;font:inherit;font-size:13px;font-weight:600;padding:10px;border:0;border-radius:8px;background:#1F2430;color:#fff;cursor:pointer}
+#vvGate .g-btn:disabled{opacity:.55;cursor:default}
+#vvGate .g-row{display:flex;justify-content:space-between;align-items:center;margin-top:10px;font-size:12px}
+#vvGate .g-link{background:none;border:0;padding:0;font:inherit;font-size:12px;color:#5B6372;cursor:pointer;text-decoration:underline}
+#vvGate .g-msg{font-size:12px;color:#C2410C;min-height:16px;margin:2px 0 8px}
+#vvGate .g-who{font-size:12.5px;color:#5B6372;margin:0 0 12px;word-break:break-all}
+</style>
+<div id="vvGate">
+  <div class="g-card">
+    <div class="g-t" id="vvGateTitle">登入</div>
+    <div id="vvGateLogin">
+      <input type="email" id="vvGateEmail" placeholder="信箱" autocomplete="username">
+      <input type="password" id="vvGatePw" placeholder="密碼" autocomplete="current-password">
+      <div class="g-msg" id="vvGateMsg"></div>
+      <button class="g-btn" id="vvGateBtn">登入</button>
+      <div class="g-row"><button class="g-link" id="vvGateForgot">忘記密碼</button><span></span></div>
+    </div>
+    <div id="vvGateNo" style="display:none">
+      <div class="g-who" id="vvGateWho"></div>
+      <div class="g-msg" id="vvGateNoMsg">這個帳號沒有這個工具的權限</div>
+      <button class="g-btn" id="vvGateSwitch">換帳號登入</button>
+    </div>
+  </div>
+</div>
+
+<div id="app">
+  <header class="top">
+    <div class="brand">訂單訊息</div>
+    <div class="seg" id="tabs">
+      <button data-v="todo" class="on">待回覆</button>
+      <button data-v="all">全部</button>
+      <button data-v="cfg">範本與開關</button>
+      <button data-v="log">紀錄</button>
+    </div>
+    <div class="sp"></div>
+    <span class="pill" id="liveChip">試跑</span>
+    <button class="btn" id="btnRefresh" title="重新整理">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>
+      <span>重新整理</span>
+    </button>
+    <span class="who" id="who"></span>
+    <button class="btn" id="btnOut">登出</button>
+  </header>
+  <main>
+    <section id="vList">
+      <div class="chips" id="chips"></div>
+      <div id="cards"></div>
+      <div class="pager" id="pager" style="display:none">
+        <button class="btn" id="pgPrev">上一頁</button><span id="pgNow" class="who"></span><button class="btn" id="pgNext">下一頁</button>
+      </div>
+    </section>
+    <section id="vCfg" style="display:none">
+      <div class="box">
+        <div class="row">
+          <label class="sw"><input type="checkbox" id="cfgLive"> 自動發送</label>
+          <span class="hint">關閉時只記錄，不送出</span>
+          <div class="sp"></div>
+          <span id="cfgMsg" class="who"></span>
+          <button class="btn pri" id="cfgSave">儲存</button>
+        </div>
+        <div id="cfgRows"></div>
+      </div>
+    </section>
+    <section id="vLog" style="display:none">
+      <div class="box">
+        <div class="row">
+          <span id="scanInfo" class="who"></span>
+          <div class="sp"></div>
+          <button class="btn" id="btnScan">立即掃描</button>
+        </div>
+      </div>
+      <div class="box" style="overflow:auto"><table><thead><tr><th>時間</th><th>訂單</th><th>類型</th><th>處理</th><th>操作</th></tr></thead><tbody id="logBody"></tbody></table></div>
+    </section>
+  </main>
+</div>
+
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+<script>
+/* 登入：共用 vvdouble-shopline 帳號名單。Firebase 的 apiKey 設計上是公開的，把關在後端。 */
+var VVAuth = (function(){
+  var TOOL = 'ordermsg';
+  var FN = 'https://asia-east1-vvdouble-shopline.cloudfunctions.net/ordermsg';
+  var CFG = { apiKey: 'AIzaSyCFko3GsOnQA2WTJSf4KtHKb-hbn650vps', authDomain: 'vvdouble-shopline.firebaseapp.com', projectId: 'vvdouble-shopline', appId: '1:850773404357:web:741da68635e4f815d79eac' };
+  if (!firebase.apps.length) firebase.initializeApp(CFG);
+  var auth = firebase.auth();
+  var me = null, waiters = [], fired = false;
+  function el(id){ return document.getElementById(id); }
+  function msg(t){ el('vvGateMsg').textContent = t || ''; }
+  function showLogin(){ me = null; el('app').style.display = 'none'; el('vvGate').classList.remove('off'); el('vvGateLogin').style.display = ''; el('vvGateNo').style.display = 'none'; el('vvGateTitle').textContent = '登入'; }
+  function showNo(email, t){ me = null; el('app').style.display = 'none'; el('vvGate').classList.remove('off'); el('vvGateLogin').style.display = 'none'; el('vvGateNo').style.display = ''; el('vvGateTitle').textContent = '沒有權限'; el('vvGateWho').textContent = email || ''; el('vvGateNoMsg').textContent = t || '這個帳號沒有這個工具的權限'; }
+  async function post(action, payload){
+    var u = auth.currentUser; if (!u) throw new Error('請先登入');
+    var tk = await u.getIdToken();
+    var r = await fetch(FN, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tk }, body: JSON.stringify(Object.assign({ action: action }, payload || {})) });
+    var j = await r.json().catch(function(){ return {}; });
+    if (!r.ok) { var e = new Error(j.error || ('HTTP ' + r.status)); e.status = r.status; e.detail = j.detail || ''; throw e; }
+    return j;
+  }
+  auth.onAuthStateChanged(async function(u){
+    if (!u) { showLogin(); return; }
+    try {
+      var j = await post('me');
+      if (fired) { location.reload(); return; }
+      me = j.user; el('vvGate').classList.add('off'); el('app').style.display = 'block';
+      if (!fired) { fired = true; waiters.forEach(function(f){ try { f(me); } catch (e) { console.error(e); } }); }
+    } catch (e) { showNo(u.email, e.status === 401 ? '這個帳號不在名單裡或已停用' : e.status === 403 ? '這個帳號沒有這個工具的權限' : ('連線失敗：' + e.message)); }
+  });
+  el('vvGateBtn').addEventListener('click', async function(){
+    var em = el('vvGateEmail').value.trim(), pw = el('vvGatePw').value;
+    if (!em || !pw) { msg('請填信箱和密碼'); return; }
+    el('vvGateBtn').disabled = true; msg('');
+    try { await auth.signInWithEmailAndPassword(em, pw); el('vvGatePw').value = ''; }
+    catch (e) { msg(({ 'auth/invalid-credential': '信箱或密碼錯誤', 'auth/wrong-password': '信箱或密碼錯誤', 'auth/user-not-found': '信箱或密碼錯誤', 'auth/invalid-email': '信箱格式不對', 'auth/user-disabled': '這個帳號已停用', 'auth/too-many-requests': '錯太多次，請稍後再試' })[e.code] || '登入失敗'); }
+    finally { el('vvGateBtn').disabled = false; }
+  });
+  el('vvGatePw').addEventListener('keydown', function(e){ if (e.key === 'Enter') el('vvGateBtn').click(); });
+  el('vvGateEmail').addEventListener('keydown', function(e){ if (e.key === 'Enter') el('vvGatePw').focus(); });
+  el('vvGateForgot').addEventListener('click', async function(){
+    var em = el('vvGateEmail').value.trim(); if (!em) { msg('先填信箱'); return; }
+    try { await auth.sendPasswordResetEmail(em); } catch (e) {}
+    msg('如果這個信箱有帳號，設定密碼的信已寄出');
+  });
+  el('vvGateSwitch').addEventListener('click', function(){ auth.signOut(); });
+  return { ready: function(f){ if (me && fired) f(me); else waiters.push(f); }, call: post, user: function(){ return me; }, signOut: function(){ return auth.signOut(); } };
+})();
+</script>
+
+<script>
+(function(){
+  var ADMIN_ORDER = 'https://admin.shoplineapp.com/admin/vvdoubleservice206/orders/';
+  var $ = function(id){ return document.getElementById(id); };
+  var S = { view: 'todo', page: 1, items: [], filter: '', total: 0, cfgLoaded: false, cats: {}, tpls: {}, me: null };
+
+  function h(tag, cls, text){ var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  function fmt(at){ if (!at) return ''; var d = new Date(at); if (isNaN(d)) return ''; return d.toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }); }
+  function statusPill(it){
+    if (it.act === 'sent') return ['已回覆', 'ok'];
+    if (it.act === 'failed') return ['送出失敗', 'bad'];
+    if (it.mode === 'skip') return ['不用回', ''];
+    if (it.mode === 'human') return [it.why ? '轉人工・' + it.why : '轉人工', 'warn'];
+    if (it.mode === 'reply') return it.auto ? ['自動回覆', 'ok'] : ['範本待送', 'blue'];
+    return ['', ''];
+  }
+
+  function renderChips(list){
+    var box = $('chips'); box.textContent = '';
+    if (S.view !== 'todo') return;
+    var counts = {}, order = [];
+    list.forEach(function(it){ if (!counts[it.cat]) { counts[it.cat] = { n: 0, label: it.label }; order.push(it.cat); } counts[it.cat].n++; });
+    var all = h('button', S.filter ? '' : 'on'); all.appendChild(document.createTextNode('全部 ')); all.appendChild(h('b', '', String(list.length)));
+    all.addEventListener('click', function(){ S.filter = ''; render(); }); box.appendChild(all);
+    order.sort(function(a, b){ return counts[b].n - counts[a].n; }).forEach(function(k){
+      var b = h('button', S.filter === k ? 'on' : ''); b.appendChild(document.createTextNode(counts[k].label + ' ')); b.appendChild(h('b', '', String(counts[k].n)));
+      b.addEventListener('click', function(){ S.filter = S.filter === k ? '' : k; render(); }); box.appendChild(b);
+    });
+  }
+
+  function card(it){
+    var c = h('div', 'card');
+    var hd = h('div', 'hd');
+    var no = h('a', 'no', it.orderNumber || it.orderId); no.href = ADMIN_ORDER + encodeURIComponent(it.orderId); no.target = '_blank'; no.rel = 'noopener';
+    hd.appendChild(no); hd.appendChild(h('span', 'tm', fmt(it.at)));
+    if (it.fromCustomer) {
+      hd.appendChild(h('span', 'pill ink', it.label || '其他'));
+      var sp = statusPill(it); if (sp[0]) hd.appendChild(h('span', 'pill ' + sp[1], sp[0]));
+    } else hd.appendChild(h('span', 'pill', '店家最後回覆'));
+    c.appendChild(hd);
+    c.appendChild(h('div', 'tx', it.type === 'image' && !it.text ? '（圖片）' : it.text));
+    var ft = h('div', 'ft');
+    if (it.fromCustomer && it.reply) {
+      var rp = h('div', 'rp'); rp.appendChild(h('div', 'lb', '回覆範本')); rp.appendChild(h('div', 'rt', it.reply)); c.appendChild(rp);
+      if (S.me && S.me.admin && it.act !== 'sent') {
+        var b = h('button', 'btn pri', '送出'); var m = h('span', 'msg'); var armed = false, timer = null;
+        b.addEventListener('click', async function(){
+          if (!armed) { armed = true; b.textContent = '確定送出'; b.className = 'btn warn'; timer = setTimeout(function(){ armed = false; b.textContent = '送出'; b.className = 'btn pri'; }, 4000); return; }
+          clearTimeout(timer); b.disabled = true; m.textContent = '送出中'; m.className = 'msg';
+          try { await VVAuth.call('send', { orderId: it.orderId, orderNumber: it.orderNumber, cat: it.cat, msgId: it.msgId, text: it.reply }); it.act = 'sent'; b.style.display = 'none'; m.textContent = '已送出'; }
+          catch (e) { b.disabled = false; armed = false; b.textContent = '送出'; b.className = 'btn pri'; m.textContent = e.message + (e.detail ? '　' + e.detail : ''); m.className = 'msg err'; }
+        });
+        ft.appendChild(b); ft.appendChild(m);
+      }
+    }
+    var tl = h('button', 'link', '看對話'); var th = h('div', 'thr'); var loaded = false;
+    tl.addEventListener('click', async function(){
+      if (th.style.display === 'block') { th.style.display = 'none'; return; }
+      th.style.display = 'block'; if (loaded) return; th.textContent = '讀取中';
+      try {
+        var j = await VVAuth.call('thread', { id: it.id }); th.textContent = ''; loaded = true;
+        j.items.slice().reverse().forEach(function(x){ var d = h('div', 'm' + (x.note ? ' note' : x.byMerchant ? ' me' : '')); d.appendChild(h('i', '', (x.note ? '內部備註・' : x.byMerchant ? '店家・' : '客人・') + fmt(x.at))); d.appendChild(document.createTextNode(x.type === 'image' && !x.text ? '（圖片）' : x.text)); th.appendChild(d); });
+        if (!j.items.length) th.textContent = '沒有訊息';
+      } catch (e) { th.textContent = e.message; }
+    });
+    ft.appendChild(h('div', 'sp')); ft.appendChild(tl); c.appendChild(ft); c.appendChild(th);
+    return c;
+  }
+
+  function render(){
+    var todo = S.view === 'todo';
+    var list = todo ? S.items.filter(function(it){ return it.fromCustomer && it.act !== 'sent'; }) : S.items;
+    renderChips(list);
+    var show = todo && S.filter ? list.filter(function(it){ return it.cat === S.filter; }) : list;
+    var box = $('cards'); box.textContent = '';
+    if (!show.length) box.appendChild(h('div', 'empty', todo ? '目前沒有待回覆的訊息' : '沒有資料'));
+    show.forEach(function(it){ box.appendChild(card(it)); });
+    $('pager').style.display = todo ? 'none' : 'flex';
+    $('pgNow').textContent = '第 ' + S.page + ' 頁';
+    $('pgPrev').disabled = S.page <= 1;
+  }
+
+  async function loadList(){
+    var box = $('cards'); box.textContent = ''; box.appendChild(h('div', 'empty', '讀取中'));
+    try {
+      var j = await VVAuth.call('list', { page: S.view === 'todo' ? 1 : S.page });
+      S.items = j.items || []; S.total = j.total || 0;
+      $('liveChip').textContent = j.live ? '自動發送中' : '試跑'; $('liveChip').className = 'pill ' + (j.live ? 'ok' : '');
+      render();
+    } catch (e) { box.textContent = ''; box.appendChild(h('div', 'empty err', e.message)); }
+  }
+
+  /* 範本與開關：欄位只建立一次，之後不重畫，輸入時不會掉字 */
+  async function loadCfg(){
+    if (S.cfgLoaded) return;
+    try {
+      var j = await VVAuth.call('config'); S.cats = j.cats || {}; S.tpls = j.templates || {};
+      var cfg = j.config || {}; $('cfgLive').checked = !!cfg.live;
+      var rows = $('cfgRows'); rows.textContent = '';
+      Object.keys(S.cats).forEach(function(k){
+        var c = S.cats[k]; if (c.mode !== 'reply') return;
+        var tp = h('div', 'tp'); var r = h('div', 'row');
+        r.appendChild(h('span', 'nm', c.label)); r.appendChild(h('span', 'hint', S.tpls[c.tpl] || ''));
+        r.appendChild(h('div', 'sp'));
+        var lb = h('label', 'sw'); var cb = h('input'); cb.type = 'checkbox'; cb.checked = !!(cfg.auto || {})[k]; cb.dataset.auto = k; lb.appendChild(cb); lb.appendChild(document.createTextNode(' 自動回'));
+        r.appendChild(lb); tp.appendChild(r);
+        var ta = h('textarea'); ta.dataset.tpl = c.tpl; ta.value = (cfg.templates || {})[c.tpl] || ''; ta.placeholder = '還沒設定範本，這類會先轉人工'; tp.appendChild(ta);
+        rows.appendChild(tp);
+      });
+      var adminOnly = !(S.me && S.me.admin);
+      [].forEach.call(document.querySelectorAll('#vCfg input,#vCfg textarea,#cfgSave'), function(x){ x.disabled = adminOnly; });
+      S.cfgLoaded = true;
+    } catch (e) { $('cfgMsg').textContent = e.message; $('cfgMsg').className = 'who err'; }
+  }
+  async function saveCfg(){
+    var cfg = { live: $('cfgLive').checked, auto: {}, templates: {} };
+    [].forEach.call(document.querySelectorAll('#cfgRows input[data-auto]'), function(x){ cfg.auto[x.dataset.auto] = x.checked; });
+    [].forEach.call(document.querySelectorAll('#cfgRows textarea[data-tpl]'), function(x){ cfg.templates[x.dataset.tpl] = x.value; });
+    $('cfgSave').disabled = true; $('cfgMsg').textContent = '儲存中'; $('cfgMsg').className = 'who';
+    try { var j = await VVAuth.call('saveConfig', { config: cfg }); $('cfgMsg').textContent = '已儲存'; $('liveChip').textContent = j.config.live ? '自動發送中' : '試跑'; $('liveChip').className = 'pill ' + (j.config.live ? 'ok' : ''); }
+    catch (e) { $('cfgMsg').textContent = e.message; $('cfgMsg').className = 'who err'; }
+    finally { $('cfgSave').disabled = false; }
+  }
+
+  var ACT = { sent: '已送出', failed: '送出失敗', dry: '試跑（會回覆）', human: '轉人工', skip: '不用回', config: '改設定', 'config-live': '開啟自動發送' };
+  async function loadLog(){
+    var tb = $('logBody'); tb.textContent = '';
+    try {
+      var j = await VVAuth.call('log'); var m = j.meta || {}; var ls = m.lastScan || {};
+      $('scanInfo').textContent = m.lastScanAt ? ('上次掃描 ' + fmt(m.lastScanAt) + '　新訊息 ' + (ls.checked || 0) + '　送出 ' + (ls.sent || 0) + '　試跑 ' + (ls.dry || 0) + '　轉人工 ' + (ls.human || 0)) : '還沒掃描過';
+      (j.rows || []).forEach(function(r){
+        var tr = h('tr'); tr.appendChild(h('td', '', fmt(r.at))); tr.appendChild(h('td', '', r.orderNumber || '')); tr.appendChild(h('td', '', (S.cats[r.cat] || {}).label || r.cat || ''));
+        tr.appendChild(h('td', r.act === 'failed' ? 'err' : '', (ACT[r.act] || r.act || '') + (r.act === 'failed' && r.status ? '（' + r.status + '）' : ''))); tr.appendChild(h('td', '', r.by || '')); tb.appendChild(tr);
+      });
+    } catch (e) { $('scanInfo').textContent = e.message; }
+  }
+
+  function setView(v){
+    S.view = v; S.filter = '';
+    [].forEach.call($('tabs').children, function(b){ b.classList.toggle('on', b.dataset.v === v); });
+    $('vList').style.display = v === 'todo' || v === 'all' ? '' : 'none';
+    $('vCfg').style.display = v === 'cfg' ? '' : 'none';
+    $('vLog').style.display = v === 'log' ? '' : 'none';
+    if (v === 'todo' || v === 'all') loadList(); else if (v === 'cfg') loadCfg(); else loadLog();
+  }
+
+  $('tabs').addEventListener('click', function(e){ var b = e.target.closest('button'); if (b) setView(b.dataset.v); });
+  $('btnRefresh').addEventListener('click', function(){ if (S.view === 'cfg') return; if (S.view === 'log') loadLog(); else loadList(); });
+  $('btnOut').addEventListener('click', function(){ VVAuth.signOut(); });
+  $('pgPrev').addEventListener('click', function(){ if (S.page > 1) { S.page--; loadList(); } });
+  $('pgNext').addEventListener('click', function(){ S.page++; loadList(); });
+  $('cfgSave').addEventListener('click', saveCfg);
+  $('btnScan').addEventListener('click', async function(){
+    var b = $('btnScan'); b.disabled = true; $('scanInfo').textContent = '掃描中';
+    try { await VVAuth.call('scan'); } catch (e) { $('scanInfo').textContent = e.message; }
+    b.disabled = false; loadLog();
+  });
+
+  VVAuth.ready(async function(me){
+    S.me = me; $('who').textContent = me.name || me.email || '';
+    if (!me.admin) $('btnScan').style.display = 'none';
+    try { var j = await VVAuth.call('config'); S.cats = j.cats || {}; } catch (e) {}
+    setView('todo');
+  });
+})();
+</script>
+</body>
+</html>
