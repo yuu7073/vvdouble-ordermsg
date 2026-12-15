@@ -436,7 +436,7 @@ var VVAuth = (function(){
       if (S.group && groupOf(it.cat) !== S.group) return false;
       if (q && (it.orderNumber + ' ' + it.text + ' ' + it.label).toLowerCase().indexOf(q) < 0) return false;
       return true;
-    });
+    }).sort(function(a, b){ return (b.urgent ? 1 : 0) - (a.urgent ? 1 : 0); });
   }
   function renderStats(){
     var p = S.items.filter(function(it){ return it.fromCustomer && !isDone(it); });
@@ -477,6 +477,7 @@ var VVAuth = (function(){
       var r3 = h('div', 'r3'); r3.appendChild(h('span', 'no', it.orderNumber));
       if (it.rec === 'added' || it.rec === 'updated' || it.rec === 'exists') r3.appendChild(h('span', '', '已登記'));
       if (it.under) r3.appendChild(h('span', '', '有內部備註'));
+      if (it.urgent) { var ug = h('span', 'pill bad', '急件'); r1.insertBefore(ug, r1.children[1]); }
       var s = statusOf(it); var st = h('span', 'st'); var dot = h('i'); dot.style.background = s[1]; st.appendChild(dot); st.appendChild(document.createTextNode(s[0])); r3.appendChild(st);
       r.appendChild(r3);
       r.addEventListener('click', function(){ select(it.id); });

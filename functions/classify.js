@@ -15,6 +15,17 @@ const CATS = {
   refund_method: { label: "回覆退款方式", mode: "reply", tpl: "refund_method" },
   bank_ask:      { label: "選匯款・還沒給帳戶", mode: "reply", tpl: "bank_ask" },
   multi:         { label: "一次問好幾件事", mode: "human" },
+  answer:        { label: "回覆客服的提問", mode: "human" },
+  after_notice:  { label: "通知後的回覆", mode: "human" },
+  urge:          { label: "催促追問", mode: "human" },
+  english:       { label: "英文訊息", mode: "human" },
+  member:        { label: "會員帳號", mode: "human" },
+  price:         { label: "金額優惠", mode: "human" },
+  invoice:       { label: "發票", mode: "human" },
+  deadline:      { label: "指定日期・加急", mode: "human" },
+  address:       { label: "收件資料", mode: "human" },
+  size_q:        { label: "商品諮詢", mode: "human" },
+  exchange:      { label: "換貨・選錯", mode: "human" },
   refund_status: { label: "退款進度", mode: "human" },
   refund_wait:   { label: "退款進度・未退款", mode: "reply", tpl: "refund_wait" },
   refund_done:   { label: "退款進度・已退款", mode: "reply", tpl: "refund_done" },
@@ -62,9 +73,9 @@ const TPL_SHORT = { pickup_remind: "取件提醒", overdue_notice: "逾期未取
 const GROUPS = [
   { key: "ship", label: "出貨", cats: ["ship_time", "ship_preorder", "ship_other"] },
   { key: "return", label: "退貨退款", cats: ["return_ask", "return_form", "return_sent", "return_progress", "return_other", "refund_method", "bank_ask", "refund_info", "refund_status", "refund_wait", "refund_done"] },
-  { key: "order", label: "訂單異動", cats: ["cancel", "cancel_ok", "cancel_no", "cancel_done", "modify"] },
-  { key: "product", label: "商品", cats: ["product", "defect"] },
-  { key: "misc", label: "其他", cats: ["multi", "image", "other", "closing"] },
+  { key: "order", label: "訂單異動", cats: ["cancel", "cancel_ok", "cancel_no", "cancel_done", "modify", "address", "deadline", "price", "invoice"] },
+  { key: "product", label: "商品", cats: ["product", "size_q", "defect", "exchange"] },
+  { key: "misc", label: "其他", cats: ["multi", "answer", "after_notice", "urge", "member", "english", "image", "other", "closing"] },
 ];
 const METHOD_TPL = { "退刷": "refund_card", "購物金": "refund_credit", "匯款": "refund_bank" };
 
@@ -106,9 +117,9 @@ function classify(msg) {
   if (/瑕疵|破洞|破損|破掉|壞掉|壞的|壞了|損壞|髒污|汙漬|污漬|脫線|勾紗|掉扣|少寄|漏寄|寄錯|缺件|少了一|少一件|只有寄|只寄來|只寄了|只收到.{0,4}一件|裡面沒有|色差|發霉|有洞|裂開|拉鍊.{0,6}(?:卡|不順|拉不)/.test(t)) return { cat: "defect" };
 
   // 3) 收尾：很短、沒有問句
-  const bare = t.replace(/[\s~～!！。.,，、…><3❤️💖🙏🥺😊👌^_]+/gu, "");
+  const bare = t.replace(/[\p{Extended_Pictographic}\p{Emoji_Modifier}\u200d\ufe0f]/gu, "").replace(/[\s~～!！。.,，、…><3^_]+/gu, "");
   if (bare.length <= 14 && !hasQuestion(t) &&
-      /^(好|ok|OK|Ok|嗯|恩|謝謝|感謝|感恩|了解|瞭解|收到|知道了|沒問題|麻煩|辛苦)/.test(bare) &&
+      /^(好|ok|OK|Ok|嗯|恩|謝謝|感謝|感恩|了解|瞭解|收到|知道了|沒問題|麻煩|辛苦|有的|有收到|已收到|是的)/.test(bare) &&
       !/取消|退貨|退款|換|改|錯|少|沒收到|沒有收到|還沒|不是|不對/.test(bare)) return { cat: "closing" };
 
   // 4) 問退貨／退款處理到哪了 → 退款進度
@@ -129,7 +140,7 @@ function classify(msg) {
   if (!cancelNeg && /取消/.test(t)) return { cat: "cancel" };
 
   // 7) 併單、改單
-  if (/併單|合併訂單|訂單.*合併|合併.*訂單|修改訂單|更改訂單|改(?:成|為)?.{0,6}(?:地址|門市|尺寸|顏色|收件|超商|付款|宅配|店到店|取貨)|(?:地址|門市|尺寸|顏色|收件|超商|付款).{0,6}(?:改成|改為|更改|換成|改一下)|換.{0,4}(?:門市|地址|超商|尺寸|顏色|大一號|小一號)/.test(t)) return { cat: "modify" };
+  if (/併單|合併訂單|訂單.*合併|合併.*訂單|修改訂單|更改訂單|改(?:成|為)?.{0,6}(?:地址|門市|尺寸|顏色|收件|超商|付款|宅配|店到店|取貨|鞋號|號碼)|顏色.{0,4}(?:可以|能).{0,2}改|(?:地址|門市|尺寸|顏色|收件|超商|付款).{0,6}(?:改成|改為|更改|換成|改一下)|換.{0,4}(?:門市|地址|超商|尺寸|顏色|大一號|小一號)/.test(t)) return { cat: "modify" };
 
   // 8) 出貨、到貨時間
   if (/出貨|寄出|到貨|配送|什麼時候.*(?:到|寄|收)|何時.*(?:到|寄|收)|幾天.*(?:到|寄|收)|多久.*(?:到|寄|收)/.test(t)) {
@@ -141,7 +152,25 @@ function classify(msg) {
   // 9) 商品、庫存
   if (/有貨|現貨|預購|補貨|追加|還有.*(?:嗎|可以買)|還會.*(?:出|進)|庫存/.test(t)) return { cat: "product" };
 
+  // 10) 其餘再分細一點：都還是給人回，但分類清楚、統計看得出來
+  if (/[A-Za-z]{3,}/.test(t) && !/[\u4e00-\u9fff]/.test(t)) return { cat: "english" };
+  if (/發票|統編|載具/.test(t)) return { cat: "invoice" };
+  if (/換貨|換尺寸|換大|換小|換一件|選錯|按錯|下錯|買錯|訂錯|可以換/.test(t)) return { cat: "exchange" };
+  if (/金額|折扣|優惠|購物金|點數|多扣|少退|差額|價差|價格|折價|滿額|免運|運費|贈品|贈送|\d+\s*折/.test(t)) return { cat: "price" };
+  if (/加急|急需|急著|趕著|來得及|(?:\d+\s*[\/月]\s*\d+|幾號|[週周]\S|星期\S|禮拜\S).{0,4}(?:前|之前|以前).{0,8}(?:到|收到|抵達|寄|出)/.test(t)) return { cat: "deadline" };
+  if (/尺寸|尺碼|版型|偏大|偏小|會透|材質|彈性|身高|體重|腰圍|胸圍|臀圍|幾號|下水|洗滌|縮水|掉色|怎麼穿|怎麼洗/.test(t)) return { cat: "size_q" };
+  if (/會員|帳號|登入|VIP|等級|生日禮/.test(t)) return { cat: "member" };
+  if (/門市|地址|電話|手機|收件人|店號|店名/.test(t)) return { cat: "address" };
+  if (/包裹|物流|貨態|黑貓|新竹貨運|順豐|DHL|海關|關稅|簡訊/.test(t)) return { cat: "ship_other" };
+  if (/進度|還沒回|沒回|不回|都沒|等很久|有人嗎|在嗎|[?？]{2,}/.test(t)) return { cat: "urge" };
+
   return { cat: "other" };
+}
+
+// 語氣急或不滿、或本身就是急件的類型
+function isUrgent(cat, text) {
+  if (cat === "defect" || cat === "urge" || cat === "deadline") return true;
+  return /什麼意思|到底|太誇張|很扯|客訴|消保|投訴|都沒回|沒人回|等很久|一直沒|第[二三四五]次|已經.{0,4}(?:天|週|周|禮拜|星期).{0,6}(?:沒|還)/.test(norm(text));
 }
 
 // 用訂單內容判斷「問出貨時間」要回哪一種
@@ -198,16 +227,25 @@ function pickRefundMethod(text) {
 function withContext(base, text, prev, hasImage) {
   const c = base.cat;
   const t = norm(text), q = hasQuestion(t);
-  const SENT = /已寄回|已寄出|寄件了|寄出了|已經寄|寄回了|寄出去了|寄件(?:收據|單據|編號|代碼)|繳款證明|交貨便(?:代碼|單號)/;
+  const SENT = /已.{0,6}寄回|已寄出|寄件了|寄出了|已經寄|寄回了|寄回囉|寄出去了|已前往.{0,6}(?:退件|寄件|寄回)|已完成寄件|已寄.{0,3}交貨便|寄件(?:收據|單據|編號|代碼|明細)|繳款證明|交貨便(?:代碼|單號)/;
+  const prevAsks = /[?？]|嗎|呢/.test(String(prev).slice(-40));
+  // 客服上一句是在問客人問題，客人回「好」「可以」不是客套，是要接著處理的答覆
+  if (c === "closing" && prevAsks) return { cat: "answer" };
   // 客人說「已寄出」會先被當成問出貨，其實是退貨寄回
   if ((c === "ship_time" || c === "ship_other") && !q && SENT.test(t)) return { cat: "return_sent" };
+  const PROG = /(?:收到|處理到|處理好).{0,6}(?:包裹|退貨)|(?:包裹|退貨).{0,8}(?:收到|處理)/;
+  if ((c === "ship_other" || c === "ship_time") && q && PROG.test(t)) return { cat: "return_progress" };
+  // 「購物金」會先被當成金額問題；如果是在回答退款方式，就算退款方式
+  if (c === "price" && !q && t.length <= 30 && pickRefundMethod(t) && (/購物金還是|退款款項|退款方式/.test(prev) || /退款|退費|退回|幫我退|我要退|想退/.test(t))) return { cat: "refund_method" };
   if (c !== "other" && c !== "closing" && c !== "return_other" && c !== "image") return base;
   const askedMethod = /購物金還是|退款款項|退款方式/.test(prev);
   const sentGuide = /交貨便|寄回|美禎/.test(prev);
   if (!q && t.length <= 30 && pickRefundMethod(t) && (askedMethod || /退款|退費|退回|幫我退|我要退|想退/.test(t))) return { cat: "refund_method" };
   if (!q && SENT.test(t)) return { cat: "return_sent" };
   if (sentGuide && hasImage && (!t || (!q && t.length <= 30))) return { cat: "return_sent" };
-  if (q && /(?:收到|處理到|處理好).{0,6}(?:包裹|退貨)|(?:包裹|退貨).{0,8}(?:收到|處理)/.test(t)) return { cat: "return_progress" };
+  if (q && PROG.test(t)) return { cat: "return_progress" };
+  if (c === "other" && /斷貨|不再追加|逾期未取|退回來/.test(prev)) return { cat: "after_notice" };
+  if (c === "other" && prevAsks && !q && t.length <= 20) return { cat: "answer" };
   return base;
 }
 
@@ -225,6 +263,7 @@ function classifyTurn(turn) {
   if (!all) return hasImage ? withContext({ cat: "image" }, "", prev, true) : { cat: "other" };
   let whole = withContext(classify({ type: "text", text: all }), all, prev, hasImage);
   if (hasImage && whole.cat === "other") whole = { cat: "image" };
+  whole.urgent = isUrgent(whole.cat, all);
   if (texts.length < 2) return whole;
   // 每一則各判一次：講到兩件以上不同的事 → 給人看，免得只回其中一件
   const kinds = [];
@@ -236,8 +275,8 @@ function classifyTurn(turn) {
     if (kinds.indexOf(f) < 0) kinds.push(f);
   });
   const formLike = whole.cat === "return_form" || whole.cat === "refund_info";
-  const real = formLike ? kinds.filter((k) => k !== "other" && k !== "return") : kinds;
-  if ((formLike && real.length >= 1) || (!formLike && real.length >= 2)) return { cat: "multi", bank: !!whole.bank, kinds: kinds.length };
+  const real = formLike ? kinds.filter((k) => ["other", "return", "answer", "member", "address"].indexOf(k) < 0) : kinds;
+  if ((formLike && real.length >= 1) || (!formLike && real.length >= 2)) return { cat: "multi", bank: !!whole.bank, kinds: kinds.length, urgent: whole.urgent || kinds.indexOf("defect") >= 0 };
   return whole;
 }
 
@@ -341,6 +380,6 @@ function plan(cat, cfg, vars) {
 }
 
 // 客服可以手動改成的類別（工具自己會再細分現貨／預購、可取消／已出貨…）
-const BASE_CATS = ["ship_time", "ship_other", "return_ask", "return_form", "return_sent", "refund_method", "return_other", "refund_status", "refund_info", "cancel", "modify", "product", "defect", "image", "other", "closing"];
+const BASE_CATS = ["ship_time", "ship_other", "return_ask", "return_form", "return_sent", "refund_method", "return_other", "refund_status", "refund_info", "cancel", "modify", "address", "deadline", "price", "invoice", "product", "size_q", "defect", "exchange", "answer", "after_notice", "urge", "member", "english", "image", "other", "closing"];
 
-module.exports = { CATS, TEMPLATES, TPL_SHORT, GROUPS, METHOD_TPL, BASE_CATS, NOTICE_LABEL, noticeOf, noticeText, mdTaipei, classify, classifyTurn, withContext, pickRefundMethod, plan, resolveShip, resolveCancel, parseReturn, sheetRow, refundLookup, pendingNotices, noticePlan, fill, maskDigits, norm };
+module.exports = { CATS, TEMPLATES, TPL_SHORT, GROUPS, METHOD_TPL, BASE_CATS, NOTICE_LABEL, isUrgent, noticeOf, noticeText, mdTaipei, classify, classifyTurn, withContext, pickRefundMethod, plan, resolveShip, resolveCancel, parseReturn, sheetRow, refundLookup, pendingNotices, noticePlan, fill, maskDigits, norm };

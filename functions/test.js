@@ -6,13 +6,13 @@ const cases = [
   ["幫我取消，我重下單", "cancel"],
   ["想退貨，流程怎麼走？", "return_ask"],
   ["請問什麼時候會出貨", "ship_time"],
-  ["我想合併兩個會員帳號可以嗎，另一個信箱是 test12345678@example.com", "other"],
+  ["我想合併兩個會員帳號可以嗎，另一個信箱是 test12345678@example.com", "member"],
   ["退款選匯款\n匯入：郵局700\n帳號：00012345678901\n戶名：測試", "refund_info"],
   ["請問退款了嗎？", "refund_status"],
   ["方便幫我取消訂單嗎？我想修改訂單內容", "cancel"],
   ["這件還可以預購嗎", "product"],
   ["退貨款式名稱：測試上衣-黑色\n數量：1\n原因：尺寸太大\n退款方式：信用卡刷退", "return_form"],
-  ["想詢問取消會員折扣是什麼意思", "other"],
+  ["想詢問取消會員折扣是什麼意思", "price"],
   ["謝謝您", "closing"],
   ["好", "closing"],
   ["好的好的 再麻煩您了", "closing"],
@@ -119,7 +119,7 @@ const GUIDE = "需退貨的商品請用袋子包裝好 並於7日內使用《7-1
  [tp("銀行名稱:測試銀行", "銀行代碼:000", "銀行帳戶:000011112222"), ASKM, "refund_info"],
  [tp("銀行代碼:000 銀行帳戶:000011112222", "另外請問什麼時候會退款呢"), "", "multi"],
  [tp("購物金 謝謝"), ASKM, "refund_method"], [tp("匯款"), ASKM, "refund_method"], [tp("幫我退購物金就好"), "", "refund_method"],
- [tp("購物金可以折抵嗎？"), ASKM, "other"], [tp("購物金 謝謝"), "", "closing".length ? "other" : ""],
+ [tp("購物金可以折抵嗎？"), ASKM, "price"], [tp("購物金 謝謝"), "", "price"],
  [tp("[圖]"), GUIDE, "return_sent"], [tp("[圖]"), "", "image"], [tp("已寄出 再麻煩了", "[圖]"), GUIDE, "return_sent"],
  [tp("不好意思晚提供了，已寄回，後續再麻煩了，謝謝。"), "", "return_sent"], [tp("請問已寄回的包裹收到了嗎"), GUIDE, "return_progress"],
  [tp("您好 請問有收到包裹了嗎"), "", "return_progress"], [tp("好的 謝謝"), GUIDE, "closing"]]
@@ -138,6 +138,18 @@ assert.strictEqual(NO(od({ status: "arrived" }), "overdue_notice"), null);
 assert.strictEqual(NT({ kind: "pickup_remind", arrived: "12/11", orderNumber: "N1" }, { templates: { pickup_remind: "已於{到店日}到店" } }).text, "已於12/11到店");
 assert.strictEqual(NT({ kind: "pickup_remind", arrived: "", orderNumber: "N1" }, { templates: { pickup_remind: "已於{到店日}到店" } }).ok, false);
 assert.strictEqual(NT({ kind: "overdue_notice" }, { templates: {} }).why, "範本未設定");
+// 三個月資料拆細「其他」
+[["請問這件有發票嗎 需要打統編", "invoice"], ["請問這款沒有85折嗎? 謝謝", "price"], ["不好意思 請問外套會在12/18前抵達嗎？", "deadline"], ["請問這件會透嗎 身高160適合嗎", "size_q"],
+ ["不好意思，我鞋子按錯號碼了", "exchange"], ["When will it be delivered?", "english"], ["我想合併帳號可以嗎？", "member"], ["???", "urge"], ["請問可以更改鞋號嗎 想改45碼", "modify"],
+ ["有的，已收到非常感謝!!!!!", "closing"], ["好的謝謝🙇🏻‍♀️🙇🏻‍♀️", "closing"], ["您好，今天已經將商品寄回，款項的部分再麻煩幫我刷退，謝謝", "other"]]
+  .forEach(([t, want]) => assert.strictEqual(classify({ type: "text", text: t }).cat, want, t));
+const ASKQ = "請問需要協助您取消訂單 您再重新下單嗎?";
+[[tp("好的 謝謝"), ASKQ, "answer"], [tp("可以"), ASKQ, "answer"], [tp("好的 謝謝"), "DEAR 已為您處理", "closing"], [tp("好難過 但只能接受"), "因直播商品追加期間廠商通知此商品已斷貨", "closing"], [tp("太可惜了 這雙真的是一眼就愛上"), "因直播商品追加期間廠商通知此商品已斷貨", "after_notice"],
+ [tp("您好，今天已經將商品寄回，款項的部分再麻煩幫我刷退，謝謝"), GUIDE, "return_sent"], [tp("11/24已前往超商退件，再麻煩了"), GUIDE, "return_sent"], [tp("你好，已完成寄件，明細如圖～ 謝謝"), GUIDE, "return_sent"]]
+  .forEach(([parts, prev, want]) => assert.strictEqual(CT({ parts, prev }).cat, want, JSON.stringify(parts.map((x) => x.text || "[圖]"))));
+assert.strictEqual(CT({ parts: tp("什麼意思，所以沒有要回覆關於衣服質量有問題的部分嗎？"), prev: "" }).urgent, true);
+assert.strictEqual(CT({ parts: tp("請問什麼時候會出貨"), prev: "" }).urgent, false);
+assert.strictEqual(CT({ parts: tp("收到商品有瑕疵"), prev: "" }).urgent, true);
 // 設定一致性：每個類別都有群組、每個範本都有短名
 Object.keys(CATS).forEach((k) => { assert(GROUPS.some((g) => g.cats.indexOf(k) >= 0), "no group: " + k); if (CATS[k].tpl) assert(TEMPLATES[CATS[k].tpl], "no template: " + k); });
 Object.keys(TEMPLATES).forEach((k) => assert(TPL_SHORT[k], "no short name: " + k));
