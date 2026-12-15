@@ -12,7 +12,7 @@ const { CATS, TEMPLATES, GROUPS, classify, plan, resolveShip, maskDigits, norm }
 const SHOPLINE_TOKEN = defineSecret("SHOPLINE_TOKEN"); // 與官網批次中心共用
 admin.initializeApp();
 
-const VERSION = "2026-12-16h";
+const VERSION = "2026-12-16i";
 const SL = "https://open.shopline.io/v1";
 const TOOL = "ordermsg";
 const MAX_AUTO_PER_SCAN = 20;
@@ -186,7 +186,7 @@ async function decide(base, it, cfg, lazyRows, st) {
   let cat = base.cat, vars = null, why = "", done = false;
   const oid = it.order_id || it.id;
   if (cat === "ship_time" || cat === "ship_preorder") { const sh = await shipOf(oid); cat = sh.cat; vars = sh.vars || null; why = sh.why || ""; }
-  if (cat === "cancel" || cat === "cancel_ok" || cat === "cancel_no") {
+  if (cat === "cancel" || cat === "cancel_ok" || cat === "cancel_no" || cat === "cancel_done") {
     try { const rc = C.resolveCancel(await getOrder(oid)); cat = rc.cat; vars = rc.vars || null; why = rc.why || ""; done = !!rc.done; } catch (e) { cat = "cancel"; why = "訂單讀取失敗"; }
   }
   if (cat === "refund_status" || cat === "refund_wait" || cat === "refund_done") {
@@ -263,7 +263,10 @@ async function runScan(by) {
     }
     let act = p.mode === "skip" ? "skip" : p.mode === "human" ? "human" : "dry";
     let status = 0, op = "";
-    if (p.mode === "reply" && p.auto && out.sent < MAX_AUTO_PER_SCAN) {
+    // 回覆內容寫的是「已登記」，所以一定要真的寫進報表才自動回
+    const needRec = p.cat === "return_form" || p.cat === "refund_info";
+    const recOk = rec === "added" || rec === "updated" || rec === "exists";
+    if (p.mode === "reply" && p.auto && (!needRec || recOk) && out.sent < MAX_AUTO_PER_SCAN) {
       let go = true;
       if (p.op === "cancel") { op = "cancel"; const c = await cancelOrder(oid); status = c.status; if (!c.ok) { go = false; act = "failed"; } }
       if (go) {

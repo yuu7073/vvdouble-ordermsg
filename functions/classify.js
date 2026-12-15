@@ -6,7 +6,7 @@
 const CATS = {
   closing:       { label: "收尾", mode: "skip" },
   image:         { label: "圖片", mode: "human" },
-  refund_info:   { label: "退款資料", mode: "human" },
+  refund_info:   { label: "退款資料", mode: "reply", tpl: "refund_ack" },
   return_form:   { label: "退貨申請", mode: "reply", tpl: "return_guide" },
   return_ask:    { label: "詢問退貨", mode: "reply", tpl: "return_form" },
   return_other:  { label: "退貨後續", mode: "human" },
@@ -16,12 +16,13 @@ const CATS = {
   cancel:        { label: "取消訂單", mode: "human" },
   cancel_ok:     { label: "取消訂單・可取消", mode: "reply", tpl: "cancel_ok", op: "cancel" },
   cancel_no:     { label: "取消訂單・已出貨", mode: "reply", tpl: "cancel_no" },
+  cancel_done:   { label: "取消訂單・已取消", mode: "reply", tpl: "cancel_done" },
   modify:        { label: "併單改單", mode: "reply", tpl: "modify" },
   ship_time:     { label: "出貨時間・現貨", mode: "reply", tpl: "ship_time" },
   ship_preorder: { label: "出貨時間・預購", mode: "reply", tpl: "ship_preorder" },
   ship_other:    { label: "出貨狀況", mode: "human" },
   product:       { label: "商品庫存", mode: "human" },
-  defect:        { label: "商品瑕疵", mode: "human" },
+  defect:        { label: "商品瑕疵", mode: "reply", tpl: "defect" },
   other:         { label: "其他", mode: "human" },
 };
 
@@ -34,6 +35,9 @@ const TEMPLATES = {
   ship_preorder: "出貨時間（含預購商品的訂單）可用 {預購品項} {預計出貨日}",
   cancel_ok:    "取消訂單：還沒出貨、未付款，工具會先取消訂單再回這則",
   cancel_no:    "取消訂單：已出貨無法取消　可用 {訂單編號}",
+  cancel_done:  "取消訂單：訂單本來就已經取消",
+  refund_ack:   "收到匯款資料：已登記到報表",
+  defect:       "商品瑕疵：先請客人提供照片",
   refund_wait:  "問退款進度：報表上還沒退款",
   refund_done:  "問退款進度：報表上已退款　可用 {退款日期} {退款方式} {退款金額}",
   refund_card:  "退款完成通知：退刷　可用 {退款金額} {退款日期}",
@@ -42,13 +46,13 @@ const TEMPLATES = {
 };
 
 // 範本短名（回覆區的快速切換用）
-const TPL_SHORT = { cancel_ok: "已幫您取消", cancel_no: "已出貨無法取消", return_form: "退貨申請表", return_guide: "寄回說明", modify: "無法修改訂單", ship_time: "現貨出貨", ship_preorder: "預購出貨", refund_wait: "退款處理中", refund_done: "已退款", refund_card: "退刷通知", refund_credit: "購物金通知", refund_bank: "匯款通知" };
+const TPL_SHORT = { cancel_done: "訂單已取消", refund_ack: "已收到匯款資料", defect: "瑕疵請提供照片", cancel_ok: "已幫您取消", cancel_no: "已出貨無法取消", return_form: "退貨申請表", return_guide: "寄回說明", modify: "無法修改訂單", ship_time: "現貨出貨", ship_preorder: "預購出貨", refund_wait: "退款處理中", refund_done: "已退款", refund_card: "退刷通知", refund_credit: "購物金通知", refund_bank: "匯款通知" };
 
 // 分類群組（畫面左側用）
 const GROUPS = [
   { key: "ship", label: "出貨", cats: ["ship_time", "ship_preorder", "ship_other"] },
   { key: "return", label: "退貨退款", cats: ["return_ask", "return_form", "return_other", "refund_status", "refund_wait", "refund_done", "refund_info"] },
-  { key: "order", label: "訂單異動", cats: ["cancel", "cancel_ok", "cancel_no", "modify"] },
+  { key: "order", label: "訂單異動", cats: ["cancel", "cancel_ok", "cancel_no", "cancel_done", "modify"] },
   { key: "product", label: "商品", cats: ["product", "defect"] },
   { key: "misc", label: "其他", cats: ["image", "other", "closing"] },
 ];
@@ -160,7 +164,7 @@ function resolveShip(order) {
 function resolveCancel(order) {
   const o = order || {};
   if (!o.status) return { cat: "cancel", why: "訂單讀取失敗" };
-  if (o.status === "cancelled" || o.status === "removed") return { cat: "cancel", why: "訂單已經是取消狀態", done: true };
+  if (o.status === "cancelled" || o.status === "removed") return { cat: "cancel_done", done: true, vars: { "訂單編號": String(o.order_number || "") } };
   if (o.status === "completed") return { cat: "cancel", why: "訂單已完成" };
   const ds = (o.order_delivery || {}).status || "";
   const ps = (o.order_payment || {}).status || "";
