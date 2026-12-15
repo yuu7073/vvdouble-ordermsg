@@ -12,7 +12,7 @@ const { CATS, TEMPLATES, GROUPS, classify, plan, resolveShip, maskDigits, norm }
 const SHOPLINE_TOKEN = defineSecret("SHOPLINE_TOKEN"); // 與官網批次中心共用
 admin.initializeApp();
 
-const VERSION = "2026-12-16g";
+const VERSION = "2026-12-16h";
 const SL = "https://open.shopline.io/v1";
 const TOOL = "ordermsg";
 const MAX_AUTO_PER_SCAN = 20;
@@ -160,7 +160,7 @@ async function recordToSheet(cfg, rows, it, text, cat) {
     const mine = rows.filter((r) => r.orderNumber === orderNumber && !r.refunded);
     const target = mine.filter((r) => !r.bank && r.row).pop();
     if (target) {
-      await sheetSet(cfg.sheetId, `E${target.row}:F${target.row}`, [target.method || p.method || "匯款", p.bank || norm(text)]);
+      await sheetSet(cfg.sheetId, `E${target.row}:F${target.row}`, [p.method || "匯款", p.bank || norm(text)]);
       target.bank = "x"; return "updated";
     }
     const n1 = await sheetAppend(cfg.sheetId, [nowTaipei(), orderNumber, "", "", p.method || "匯款", p.bank || norm(text), "", false, "", "", "只收到匯款資料", orderId, msgId], rows);

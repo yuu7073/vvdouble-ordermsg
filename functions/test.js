@@ -95,6 +95,13 @@ assert.strictEqual(!!resolveCancel(co("pending", "completed")).done, false);
 assert.strictEqual(resolveCancel(null).cat, "cancel");
 assert.strictEqual(plan("cancel_ok", { live: true, auto: { cancel_ok: true }, templates: { cancel_ok: "好的幫您取消" } }, {}).op, "cancel");
 assert.strictEqual(plan("cancel_no", { templates: { cancel_no: "訂單{訂單編號}已出貨" } }, { "訂單編號": "N9" }).text, "訂單N9已出貨");
+// 實測發現的問題
+assert.strictEqual(sheetRow(["t", "N", "x", "y", "退刷", "", 294, true, 46372], 2).refundDate, "12/16");
+assert.strictEqual(sheetRow(["t", "N", "x", "y", "退刷", "", 294, true, "12/16"], 2).refundDate, "12/16");
+assert.strictEqual(sheetRow(["t", "N", "x", "y", "退刷", "", 294, true, ""], 2).refundDate, "");
+[["收到商品有瑕疵", "defect"], ["收到的外套拉鍊是壞的 可以換一件新的嗎", "defect"], ["衣服有破洞", "defect"], ["少寄一件上衣", "defect"], ["有瑕疵想退貨 流程怎麼走", "defect"],
+ ["可以幫我把尺寸改成XL嗎", "modify"], ["想換尺寸可以嗎", "modify"], ["收到 謝謝", "closing"], ["好的 謝謝", "closing"], ["收到了 但少一件", "defect".length ? "other" : ""],
+ ["請問這款外套白色還有貨嗎", "product"], ["請問什麼時候會出貨呢", "ship_time"]].forEach(([t, want]) => assert.strictEqual(classify({ type: "text", text: t }).cat, want, t));
 // 設定一致性：每個類別都有群組、每個範本都有短名
 Object.keys(CATS).forEach((k) => { assert(GROUPS.some((g) => g.cats.indexOf(k) >= 0), "no group: " + k); if (CATS[k].tpl) assert(TEMPLATES[CATS[k].tpl], "no template: " + k); });
 Object.keys(TEMPLATES).forEach((k) => assert(TPL_SHORT[k], "no short name: " + k));

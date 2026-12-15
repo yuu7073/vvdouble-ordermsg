@@ -21,6 +21,7 @@ const CATS = {
   ship_preorder: { label: "出貨時間・預購", mode: "reply", tpl: "ship_preorder" },
   ship_other:    { label: "出貨狀況", mode: "human" },
   product:       { label: "商品庫存", mode: "human" },
+  defect:        { label: "商品瑕疵", mode: "human" },
   other:         { label: "其他", mode: "human" },
 };
 
@@ -48,7 +49,7 @@ const GROUPS = [
   { key: "ship", label: "出貨", cats: ["ship_time", "ship_preorder", "ship_other"] },
   { key: "return", label: "退貨退款", cats: ["return_ask", "return_form", "return_other", "refund_status", "refund_wait", "refund_done", "refund_info"] },
   { key: "order", label: "訂單異動", cats: ["cancel", "cancel_ok", "cancel_no", "modify"] },
-  { key: "product", label: "商品", cats: ["product"] },
+  { key: "product", label: "商品", cats: ["product", "defect"] },
   { key: "misc", label: "其他", cats: ["image", "other", "closing"] },
 ];
 const METHOD_TPL = { "退刷": "refund_card", "購物金": "refund_credit", "匯款": "refund_bank" };
@@ -85,11 +86,14 @@ function classify(msg) {
   // 2) 只給匯款資料
   if (bank) return { cat: "refund_info", bank: true };
 
+  // 2.5) 瑕疵、寄錯、少寄：一律給人看（放在「收尾」前面，免得「收到商品有瑕疵」被當成客套話）
+  if (/瑕疵|破洞|破損|破掉|壞掉|壞的|壞了|損壞|髒污|汙漬|污漬|脫線|勾紗|掉扣|少寄|漏寄|寄錯|缺件|少了一|色差|發霉|有洞|裂開|拉鍊.{0,6}(?:卡|不順|拉不)/.test(t)) return { cat: "defect" };
+
   // 3) 收尾：很短、沒有問句
   const bare = t.replace(/[\s~～!！。.,，、…><3❤️💖🙏🥺😊👌^_]+/gu, "");
   if (bare.length <= 14 && !hasQuestion(t) &&
       /^(好|ok|OK|Ok|嗯|恩|謝謝|感謝|感恩|了解|瞭解|收到|知道了|沒問題|麻煩|辛苦)/.test(bare) &&
-      !/取消|退貨|退款|換|改/.test(bare)) return { cat: "closing" };
+      !/取消|退貨|退款|換|改|錯|少|沒收到|沒有收到|還沒|不是|不對/.test(bare)) return { cat: "closing" };
 
   // 4) 問退貨／退款處理到哪了 → 退款進度
   if (/(?:退款|退刷|退貨).{0,10}(?:完成|好了|處理好|進度|了嗎|了沒|收到了)/.test(t) && hasQuestion(t)) return { cat: "refund_status" };
@@ -109,7 +113,7 @@ function classify(msg) {
   if (!cancelNeg && /取消/.test(t)) return { cat: "cancel" };
 
   // 7) 併單、改單
-  if (/併單|合併訂單|訂單.*合併|合併.*訂單|修改訂單|更改訂單|改(?:成|為)?.{0,6}(?:地址|門市|尺寸|顏色|收件|超商|付款)|換.{0,4}(?:門市|地址|超商)/.test(t)) return { cat: "modify" };
+  if (/併單|合併訂單|訂單.*合併|合併.*訂單|修改訂單|更改訂單|改(?:成|為)?.{0,6}(?:地址|門市|尺寸|顏色|收件|超商|付款)|(?:地址|門市|尺寸|顏色|收件|超商|付款).{0,6}(?:改成|改為|更改|換成|改一下)|換.{0,4}(?:門市|地址|超商|尺寸|顏色|大一號|小一號)/.test(t)) return { cat: "modify" };
 
   // 8) 出貨、到貨時間
   if (/出貨|寄出|到貨|配送|什麼時候.*(?:到|寄|收)|何時.*(?:到|寄|收)|幾天.*(?:到|寄|收)|多久.*(?:到|寄|收)/.test(t)) {
@@ -197,8 +201,10 @@ function parseReturn(text) {
 function sheetRow(arr, rowNumber) {
   const a = arr || [];
   const t = (i) => norm(a[i] == null ? "" : String(a[i]));
+  // 助理在表上打「12/16」，試算表會存成日期序號（46372），這裡轉回月/日
+  const day = (v) => { if (typeof v !== "number" || !(v > 20000 && v < 80000)) return t(8); const d = new Date(Date.UTC(1899, 11, 30) + Math.floor(v) * 86400000); return (d.getUTCMonth() + 1) + "/" + d.getUTCDate(); };
   return { row: rowNumber, at: t(0), orderNumber: t(1), items: t(2), reason: t(3), method: t(4), bank: t(5), amount: t(6),
-    refunded: a[7] === true || /^true$/i.test(t(7)), refundDate: t(8), notified: t(9), note: t(10), orderId: t(11), msgId: t(12) };
+    refunded: a[7] === true || /^true$/i.test(t(7)), refundDate: day(a[8]), notified: t(9), note: t(10), orderId: t(11), msgId: t(12) };
 }
 
 // 客人問退款進度：查報表
@@ -244,6 +250,6 @@ function plan(cat, cfg, vars) {
 }
 
 // 客服可以手動改成的類別（工具自己會再細分現貨／預購、可取消／已出貨…）
-const BASE_CATS = ["ship_time", "ship_other", "return_ask", "return_form", "return_other", "refund_status", "refund_info", "cancel", "modify", "product", "image", "other", "closing"];
+const BASE_CATS = ["ship_time", "ship_other", "return_ask", "return_form", "return_other", "refund_status", "refund_info", "cancel", "modify", "product", "defect", "image", "other", "closing"];
 
 module.exports = { CATS, TEMPLATES, TPL_SHORT, GROUPS, METHOD_TPL, BASE_CATS, classify, plan, resolveShip, resolveCancel, parseReturn, sheetRow, refundLookup, pendingNotices, noticePlan, fill, maskDigits, norm };
