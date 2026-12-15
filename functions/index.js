@@ -12,7 +12,8 @@ const { CATS, TEMPLATES, GROUPS, classify, plan, resolveShip, maskDigits, norm }
 const SHOPLINE_TOKEN = defineSecret("SHOPLINE_TOKEN"); // 與官網批次中心共用
 admin.initializeApp();
 
-const VERSION = "2026-12-16n";
+const VERSION = "2026-12-16p";
+const RULES_V = 7; // 判斷規則改版時加一：還沒處理的訊息會用新規則重新判一次
 const SL = "https://open.shopline.io/v1";
 const TOOL = "ordermsg";
 const MAX_AUTO_PER_SCAN = 20;
@@ -295,7 +296,9 @@ async function runScan(by) {
   for (const it of all) {
     const lm = it.last_message;
     const st = state[it.id] || null;
-    if (st && st.lastMsgId === lm.id) continue; // 這一則已經看過
+    const settled = st && ["sent", "handled", "merchant", "recat"].indexOf(st.act) >= 0;
+    const redo = !!(st && st.lastMsgId === lm.id && !settled && st.rv !== RULES_V && !st.manual); // 規則改版後重判，不重複記紀錄
+    if (st && st.lastMsgId === lm.id && !redo) continue; // 這一則已經看過
     const ref = db().ref(`/ordermsg/state/${it.id}`);
     const keep = st && st.lastTpl ? { lastTpl: st.lastTpl, lastTplAt: st.lastTplAt || 0 } : {};
     const fromCustomer = lm.sender_type === "User";
@@ -310,11 +313,11 @@ async function runScan(by) {
       continue;
     }
     // 走到這裡：最後一則是客人，或最後一則只是內部備註、底下還有客人訊息沒被回覆
-    if (st && tr && tr.lastId && (st.custMsgId === tr.lastId || st.lastMsgId === tr.lastId)) {
+    if (!redo && st && tr && tr.lastId && (st.custMsgId === tr.lastId || st.lastMsgId === tr.lastId)) {
       await ref.update({ lastMsgId: lm.id, custMsgId: tr.lastId, under: !fromCustomer }); // 同一則客人訊息之前處理過，只是多了備註
       continue;
     }
-    out.checked++;
+    if (!redo) out.checked++;
     const text = (tr && tr.text) || (fromCustomer ? (lm.value || "") : "");
     let base;
     base = tr ? baseOf(tr) : classify({ type: lm.type, text });
@@ -345,8 +348,8 @@ async function runScan(by) {
       }
     }
     out[act]++;
-    await ref.set(Object.assign({ lastMsgId: lm.id, custMsgId: (tr && tr.lastId) || lm.id, under: !fromCustomer, msgAt: lm.created_at || "", cat: p.cat, bank: !!base.bank, urgent: !!base.urgent, act, rec, at: Date.now(), orderNumber: it.order_number || "" }, keep));
-    await addLog({ src: "scan", convId: it.id, orderNumber: it.order_number || "", cat: p.cat, act, rec, op, tpl: act === "sent" ? p.tpl : "", msgAt: lm.created_at || "", by: by || "排程", status });
+    await ref.set(Object.assign({ lastMsgId: lm.id, custMsgId: (tr && tr.lastId) || lm.id, under: !fromCustomer, msgAt: lm.created_at || "", cat: p.cat, bank: !!base.bank, urgent: !!base.urgent, rv: RULES_V, act, rec: rec || (redo && st.rec) || "", at: Date.now(), orderNumber: it.order_number || "" }, keep));
+    if (!redo || act === "sent" || act === "failed") await addLog({ src: "scan", convId: it.id, orderNumber: it.order_number || "", cat: p.cat, act, rec, op, tpl: act === "sent" ? p.tpl : "", msgAt: lm.created_at || "", by: by || "排程", status });
   }
   // 助理在報表勾了「已退款」→ 通知客人
   if (cfg.sheetId) {
