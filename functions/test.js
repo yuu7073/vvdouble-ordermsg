@@ -90,6 +90,8 @@ assert.strictEqual(resolveCancel(co("shipping", "pending")).cat, "cancel");
 assert.strictEqual(resolveCancel(co("shipped", "pending")).cat, "cancel_no");
 assert.strictEqual(resolveCancel(co("collected", "completed")).vars["訂單編號"], "N9");
 assert.strictEqual(resolveCancel(co("pending", "pending", "cancelled")).cat, "cancel");
+assert.strictEqual(resolveCancel(co("pending", "pending", "cancelled")).done, true);
+assert.strictEqual(!!resolveCancel(co("pending", "completed")).done, false);
 assert.strictEqual(resolveCancel(null).cat, "cancel");
 assert.strictEqual(plan("cancel_ok", { live: true, auto: { cancel_ok: true }, templates: { cancel_ok: "好的幫您取消" } }, {}).op, "cancel");
 assert.strictEqual(plan("cancel_no", { templates: { cancel_no: "訂單{訂單編號}已出貨" } }, { "訂單編號": "N9" }).text, "訂單N9已出貨");

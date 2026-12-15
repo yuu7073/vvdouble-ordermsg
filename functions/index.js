@@ -12,7 +12,7 @@ const { CATS, TEMPLATES, GROUPS, classify, plan, resolveShip, maskDigits, norm }
 const SHOPLINE_TOKEN = defineSecret("SHOPLINE_TOKEN"); // 與官網批次中心共用
 admin.initializeApp();
 
-const VERSION = "2026-12-16f";
+const VERSION = "2026-12-16g";
 const SL = "https://open.shopline.io/v1";
 const TOOL = "ordermsg";
 const MAX_AUTO_PER_SCAN = 20;
@@ -183,11 +183,11 @@ async function getStates(ids) {
 // 一則客人訊息 → 類別＋處理方式（會視類別去讀訂單或報表）
 const DUP_WINDOW = 3 * 86400000; // 三天內同一張訂單不重複回同一個範本
 async function decide(base, it, cfg, lazyRows, st) {
-  let cat = base.cat, vars = null, why = "";
+  let cat = base.cat, vars = null, why = "", done = false;
   const oid = it.order_id || it.id;
   if (cat === "ship_time" || cat === "ship_preorder") { const sh = await shipOf(oid); cat = sh.cat; vars = sh.vars || null; why = sh.why || ""; }
   if (cat === "cancel" || cat === "cancel_ok" || cat === "cancel_no") {
-    try { const rc = C.resolveCancel(await getOrder(oid)); cat = rc.cat; vars = rc.vars || null; why = rc.why || ""; } catch (e) { cat = "cancel"; why = "訂單讀取失敗"; }
+    try { const rc = C.resolveCancel(await getOrder(oid)); cat = rc.cat; vars = rc.vars || null; why = rc.why || ""; done = !!rc.done; } catch (e) { cat = "cancel"; why = "訂單讀取失敗"; }
   }
   if (cat === "refund_status" || cat === "refund_wait" || cat === "refund_done") {
     if (!cfg.sheetId) { cat = "refund_status"; why = "還沒設定報表"; }
@@ -195,6 +195,7 @@ async function decide(base, it, cfg, lazyRows, st) {
   }
   const p = plan(cat, cfg, vars);
   if (why && !p.why) p.why = why;
+  p.done = done;
   if (p.mode === "reply" && st && st.lastTpl === p.tpl && Date.now() - (st.lastTplAt || 0) < DUP_WINDOW) {
     p.mode = "human"; p.auto = false; p.text = ""; p.op = ""; p.why = "這張訂單剛回過同一個範本";
   }
@@ -250,6 +251,11 @@ async function runScan(by) {
     else base = classify({ type: lm.type, text });
     const p = await decide(base, it, cfg, lazyRows, st);
     if (!fromCustomer) p.auto = false; // 上面有內部備註＝客服看過了，只列待處理，不自動回
+    if (!fromCustomer && p.done) { // 客人要取消、訂單已取消、客服也留了備註 → 已經處理完
+      out.checked--;
+      await ref.set(Object.assign({ lastMsgId: lm.id, custMsgId: (tr && tr.lastId) || "", act: "merchant", cat: p.cat, at: Date.now(), orderNumber: it.order_number || "" }, keep));
+      continue;
+    }
     let rec = "";
     if (cfg.record && cfg.sheetId && (p.cat === "return_form" || p.cat === "refund_info")) {
       try { rec = await recordToSheet(cfg, await lazyRows(), { orderNumber: it.order_number, orderId: oid, msgId: (tr && tr.lastId) || lm.id }, text, p.cat); if (rec !== "exists") out.recorded++; }

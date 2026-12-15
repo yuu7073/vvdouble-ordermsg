@@ -156,7 +156,7 @@ function resolveShip(order) {
 function resolveCancel(order) {
   const o = order || {};
   if (!o.status) return { cat: "cancel", why: "訂單讀取失敗" };
-  if (o.status === "cancelled" || o.status === "removed") return { cat: "cancel", why: "訂單已經是取消狀態" };
+  if (o.status === "cancelled" || o.status === "removed") return { cat: "cancel", why: "訂單已經是取消狀態", done: true };
   if (o.status === "completed") return { cat: "cancel", why: "訂單已完成" };
   const ds = (o.order_delivery || {}).status || "";
   const ps = (o.order_payment || {}).status || "";
