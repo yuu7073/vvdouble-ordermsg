@@ -12,7 +12,7 @@ const { CATS, TEMPLATES, GROUPS, classify, plan, resolveShip, maskDigits, norm }
 const SHOPLINE_TOKEN = defineSecret("SHOPLINE_TOKEN"); // 與官網批次中心共用
 admin.initializeApp();
 
-const VERSION = "2026-12-16e";
+const VERSION = "2026-12-16f";
 const SL = "https://open.shopline.io/v1";
 const TOOL = "ordermsg";
 const MAX_AUTO_PER_SCAN = 20;
@@ -112,6 +112,14 @@ async function sendOrderMessage(orderId, text) {
   return { ok, status: r.status, detail: ok ? "" : (typeof r.body === "string" ? r.body : JSON.stringify(r.body)).slice(0, 300), id: ok && r.body ? (r.body.id || "") : "" };
 }
 
+// 取消訂單：購物金、點數退回，註記是店家操作；不另外寄取消信（客人會收到我們的回覆）
+async function cancelOrder(orderId) {
+  const r = await slFetch(`/orders/${encodeURIComponent(orderId)}/cancel`, { method: "PATCH", json: {
+    cancelled_reason: { key: "other", message: "顧客於訂單訊息要求取消" }, revert_credits: { strategy: "revert" }, revert_member_points: { strategy: "revert" }, operated_by: "merchant", mail_notify: false } });
+  const ok = r.status >= 200 && r.status < 300;
+  return { ok, status: r.status, detail: ok ? "" : (typeof r.body === "string" ? r.body : JSON.stringify(r.body)).slice(0, 300) };
+}
+
 // ---------- 退貨退款報表（Google 試算表；要先把表共用給這支程式的服務帳號）----------
 let _auth = null;
 function gauth() {
@@ -173,53 +181,94 @@ async function getStates(ids) {
 }
 
 // 一則客人訊息 → 類別＋處理方式（會視類別去讀訂單或報表）
-async function decide(base, it, cfg, lazyRows) {
+const DUP_WINDOW = 3 * 86400000; // 三天內同一張訂單不重複回同一個範本
+async function decide(base, it, cfg, lazyRows, st) {
   let cat = base.cat, vars = null, why = "";
-  if (cat === "ship_time" || cat === "ship_preorder") { const sh = await shipOf(it.order_id || it.id); cat = sh.cat; vars = sh.vars || null; why = sh.why || ""; }
+  const oid = it.order_id || it.id;
+  if (cat === "ship_time" || cat === "ship_preorder") { const sh = await shipOf(oid); cat = sh.cat; vars = sh.vars || null; why = sh.why || ""; }
+  if (cat === "cancel" || cat === "cancel_ok" || cat === "cancel_no") {
+    try { const rc = C.resolveCancel(await getOrder(oid)); cat = rc.cat; vars = rc.vars || null; why = rc.why || ""; } catch (e) { cat = "cancel"; why = "訂單讀取失敗"; }
+  }
   if (cat === "refund_status" || cat === "refund_wait" || cat === "refund_done") {
     if (!cfg.sheetId) { cat = "refund_status"; why = "還沒設定報表"; }
     else { try { const lk = C.refundLookup(await lazyRows(), it.order_number); cat = lk.cat; vars = lk.vars || null; why = lk.why || ""; } catch (e) { cat = "refund_status"; why = "報表讀取失敗"; } }
   }
   const p = plan(cat, cfg, vars);
   if (why && !p.why) p.why = why;
+  if (p.mode === "reply" && st && st.lastTpl === p.tpl && Date.now() - (st.lastTplAt || 0) < DUP_WINDOW) {
+    p.mode = "human"; p.auto = false; p.text = ""; p.op = ""; p.why = "這張訂單剛回過同一個範本";
+  }
   return p;
+}
+
+// 紀錄只留 120 天（一天清一次）
+async function pruneLog() {
+  const last = (await db().ref("/ordermsg/meta/prunedAt").get()).val() || 0;
+  if (Date.now() - last < 86400000) return;
+  const cut = Date.now() - 120 * 86400000;
+  const s = await db().ref("/ordermsg/log").orderByKey().limitToFirst(400).get();
+  const del = {}; s.forEach((ch) => { const r = ch.val(); if (r && r.at < cut) del[ch.key] = null; });
+  if (Object.keys(del).length) await db().ref("/ordermsg/log").update(del);
+  await db().ref("/ordermsg/meta").update({ prunedAt: Date.now() });
 }
 
 // ---------- 掃描：判斷新進的客人訊息；開了自動才會送出／登記 ----------
 async function runScan(by) {
   const cfg = await loadConfig();
   const data = await listConversations(1);
-  const items = (data.items || []).filter((it) => it.last_message && it.last_message.sender_type === "User");
-  const state = await getStates(items.map((it) => it.id));
+  const all = (data.items || []).filter((it) => it.last_message);
+  const state = await getStates(all.map((it) => it.id));
   let _rows = null; const lazyRows = async () => { if (!_rows) _rows = await sheetRows(cfg.sheetId); return _rows; };
   const out = { checked: 0, sent: 0, dry: 0, human: 0, skip: 0, failed: 0, recorded: 0, notified: 0, pendingNotice: 0 };
-  for (const it of items) {
+  let threadBudget = 45;
+  for (const it of all) {
     const lm = it.last_message;
-    const st = state[it.id];
-    if (st && st.lastMsgId === lm.id) continue; // 這一則已經處理過
+    const st = state[it.id] || null;
+    if (st && st.lastMsgId === lm.id) continue; // 這一則已經看過
+    const ref = db().ref(`/ordermsg/state/${it.id}`);
+    const keep = st && st.lastTpl ? { lastTpl: st.lastTpl, lastTplAt: st.lastTplAt || 0 } : {};
+    const fromCustomer = lm.sender_type === "User";
+    const oid = it.order_id || it.id;
+    if (!fromCustomer && threadBudget <= 0) continue; // 這輪看不完，下一輪再看
+    let tr = null;
+    try { threadBudget--; tr = trailingCustomer(await getThread(it.id, 12)); } catch (e) {}
+    if (!fromCustomer && !tr) continue; // 對話讀取失敗，下一輪再看
+    if (!fromCustomer && !tr.text && !tr.hasImage) {
+      // 最後一則是店家真的回覆了 → 記下來就好
+      await ref.set(Object.assign({ lastMsgId: lm.id, act: "merchant", at: Date.now(), orderNumber: it.order_number || "" }, keep));
+      continue;
+    }
+    // 走到這裡：最後一則是客人，或最後一則只是內部備註、底下還有客人訊息沒被回覆
+    if (st && tr && tr.lastId && (st.custMsgId === tr.lastId || st.lastMsgId === tr.lastId)) {
+      await ref.update({ lastMsgId: lm.id, custMsgId: tr.lastId, under: !fromCustomer }); // 同一則客人訊息之前處理過，只是多了備註
+      continue;
+    }
     out.checked++;
-    let base = { cat: "other" }, text = lm.value || "";
-    try {
-      const tr = trailingCustomer(await getThread(it.id, 12));
-      text = tr.text || text;
-      base = tr.hasImage && !tr.text ? { cat: "image" } : classify({ type: "text", text });
-      if (tr.hasImage && base.cat === "other") base = { cat: "image" };
-    } catch (e) { base = classify({ type: lm.type, text }); }
-    const p = await decide(base, it, cfg, lazyRows);
+    const text = (tr && tr.text) || (fromCustomer ? (lm.value || "") : "");
+    let base;
+    if (tr) { base = tr.hasImage && !tr.text ? { cat: "image" } : classify({ type: "text", text }); if (tr.hasImage && base.cat === "other") base = { cat: "image" }; }
+    else base = classify({ type: lm.type, text });
+    const p = await decide(base, it, cfg, lazyRows, st);
+    if (!fromCustomer) p.auto = false; // 上面有內部備註＝客服看過了，只列待處理，不自動回
     let rec = "";
     if (cfg.record && cfg.sheetId && (p.cat === "return_form" || p.cat === "refund_info")) {
-      try { rec = await recordToSheet(cfg, await lazyRows(), { orderNumber: it.order_number, orderId: it.order_id || it.id, msgId: lm.id }, text, p.cat); if (rec !== "exists") out.recorded++; }
+      try { rec = await recordToSheet(cfg, await lazyRows(), { orderNumber: it.order_number, orderId: oid, msgId: (tr && tr.lastId) || lm.id }, text, p.cat); if (rec !== "exists") out.recorded++; }
       catch (e) { rec = "failed"; console.error("record", e.message); }
     }
     let act = p.mode === "skip" ? "skip" : p.mode === "human" ? "human" : "dry";
-    let status = 0;
+    let status = 0, op = "";
     if (p.mode === "reply" && p.auto && out.sent < MAX_AUTO_PER_SCAN) {
-      const r = await sendOrderMessage(it.order_id || it.id, p.text);
-      status = r.status; act = r.ok ? "sent" : "failed";
+      let go = true;
+      if (p.op === "cancel") { op = "cancel"; const c = await cancelOrder(oid); status = c.status; if (!c.ok) { go = false; act = "failed"; } }
+      if (go) {
+        const r = await sendOrderMessage(oid, p.text);
+        status = r.status; act = r.ok ? "sent" : "failed";
+        if (r.ok) { keep.lastTpl = p.tpl; keep.lastTplAt = Date.now(); }
+      }
     }
     out[act]++;
-    await db().ref(`/ordermsg/state/${it.id}`).set({ lastMsgId: lm.id, msgAt: lm.created_at || "", cat: p.cat, bank: !!base.bank, act, rec, at: Date.now(), orderNumber: it.order_number || "" });
-    await addLog({ convId: it.id, orderNumber: it.order_number || "", cat: p.cat, act, rec, by: by || "排程", status });
+    await ref.set(Object.assign({ lastMsgId: lm.id, custMsgId: (tr && tr.lastId) || lm.id, under: !fromCustomer, msgAt: lm.created_at || "", cat: p.cat, bank: !!base.bank, act, rec, at: Date.now(), orderNumber: it.order_number || "" }, keep));
+    await addLog({ src: "scan", convId: it.id, orderNumber: it.order_number || "", cat: p.cat, act, rec, op, tpl: act === "sent" ? p.tpl : "", msgAt: lm.created_at || "", by: by || "排程", status });
   }
   // 助理在報表勾了「已退款」→ 通知客人
   if (cfg.sheetId) {
@@ -232,12 +281,13 @@ async function runScan(by) {
           if (!np.ok) continue;
           const s = await sendOrderMessage(r.orderId, np.text);
           if (s.ok) { await sheetSet(cfg.sheetId, `J${r.row}`, [nowTaipei()]); out.notified++; out.pendingNotice--; }
-          await addLog({ convId: r.orderId, orderNumber: r.orderNumber, cat: "refund_notice", act: s.ok ? "sent" : "failed", by: by || "排程", status: s.status });
+          await addLog({ src: "notice", convId: r.orderId, orderNumber: r.orderNumber, cat: "refund_notice", act: s.ok ? "sent" : "failed", by: by || "排程", status: s.status });
         }
       }
     } catch (e) { console.error("notice", e.message); }
   }
   await db().ref("/ordermsg/meta").update({ lastScanAt: Date.now(), lastScan: out });
+  try { await pruneLog(); } catch (e) { console.error("prune", e.message); }
   return out;
 }
 
@@ -270,19 +320,27 @@ exports.ordermsg = onRequest(
         case "list": {
           const page = Math.min(Math.max(parseInt(body.page, 10) || 1, 1), 200);
           const [data, cfg] = await Promise.all([listConversations(page), loadConfig()]);
-          const state = await getStates((data.items || []).filter((it) => it.last_message && it.last_message.sender_type === "User").map((it) => it.id));
+          const all = data.items || [];
+          const state = await getStates(all.map((it) => it.id));
           let _rows = null; const lazyRows = async () => { if (!_rows) _rows = await sheetRows(cfg.sheetId); return _rows; };
-          const items = await Promise.all((data.items || []).map(async (it) => {
+          const items = await Promise.all(all.map(async (it) => {
             const lm = it.last_message || {};
-            const fromCustomer = lm.sender_type === "User";
-            const st = state[it.id] && state[it.id].lastMsgId === lm.id ? state[it.id] : null;
-            const o = { id: it.id, orderId: it.order_id || it.id, orderNumber: it.order_number || "", at: lm.created_at || "", msgId: lm.id || "", fromCustomer, type: lm.type || "text",
-              text: fromCustomer ? maskDigits(lm.value || "") : String(lm.value || ""), cat: "", label: "", mode: "", why: "", auto: false, reply: "", act: st ? st.act : "", rec: st ? (st.rec || "") : "" };
+            let fromCustomer = lm.sender_type === "User";
+            const st0 = state[it.id] || null;
+            const st = st0 && st0.lastMsgId === lm.id ? st0 : null;
+            let text = lm.value || "", under = false;
+            if (!fromCustomer && st && st.under && st.act !== "sent" && st.act !== "handled" && st.act !== "merchant") {
+              // 最後一則是內部備註，底下那則客人訊息還沒回 → 當成待處理
+              try { const tr = trailingCustomer(await getThread(it.id, 12)); if (tr.text || tr.hasImage) { fromCustomer = true; under = true; text = tr.text; } } catch (e) {}
+            }
+            const o = { id: it.id, orderId: it.order_id || it.id, orderNumber: it.order_number || "", at: lm.created_at || "", msgId: lm.id || "", fromCustomer, under, type: under ? "text" : (lm.type || "text"),
+              text: fromCustomer ? maskDigits(text) : String(text), cat: "", label: "", mode: "", why: "", auto: false, reply: "", tpl: "", op: "", act: st ? st.act : "", rec: st ? (st.rec || "") : "", manual: !!(st && st.manual) };
             if (!fromCustomer) return o;
             const done = st && (st.act === "sent" || st.act === "handled");
-            const base = st ? { cat: st.cat, bank: st.bank } : classify({ type: lm.type, text: lm.value });
-            const p = done ? plan(base.cat, cfg, null) : await decide(base, it, cfg, lazyRows);
-            return Object.assign(o, { cat: p.cat, label: p.label, mode: p.mode, why: p.why, auto: p.auto, reply: p.mode === "reply" ? p.text : "" });
+            const base = st && st.cat ? { cat: st.cat, bank: st.bank } : classify({ type: lm.type, text: lm.value });
+            const p = done ? plan(base.cat, cfg, null) : await decide(base, it, cfg, lazyRows, st0);
+            if (under) { p.auto = false; if (!p.why) p.why = "上面有內部備註"; }
+            return Object.assign(o, { cat: p.cat, label: p.label, mode: p.mode, why: p.why, auto: p.auto, reply: p.mode === "reply" ? p.text : "", tpl: p.mode === "reply" ? p.tpl : "", op: p.mode === "reply" ? p.op : "" });
           }));
           const meta = (await db().ref("/ordermsg/meta").get()).val() || {};
           return res.json({ ok: true, items, page, total: (data.pagination || {}).total_count || 0, live: cfg.live, record: cfg.record, hasSheet: !!cfg.sheetId, lastScanAt: meta.lastScanAt || 0, pendingNotice: (meta.lastScan || {}).pendingNotice || 0 });
@@ -313,16 +371,61 @@ exports.ordermsg = onRequest(
           return res.json({ ok: true, order, thread: th.map((m) => ({ at: m.at, note: m.note, byMerchant: m.byMerchant, type: m.type, text: m.byMerchant ? m.text : maskDigits(m.text) })) });
         }
 
-        // 送出一則回覆
+        // 送出一則回覆（op=cancel：先取消訂單再回覆，取消前後端會再確認一次訂單狀態）
         case "send": {
           const orderId = String(body.orderId || "");
           const text = norm(body.text);
           if (!isId(orderId)) return res.status(400).json({ error: "訂單編號不對" });
           if (!text || text.length > 3000) return res.status(400).json({ error: "回覆內容是空的或太長" });
+          const op = body.op === "cancel" ? "cancel" : "";
+          const tpl = TEMPLATES[body.tpl] ? String(body.tpl) : "";
+          const meta = { src: "manual", convId: orderId, orderNumber: String(body.orderNumber || ""), cat: String(body.cat || ""), op, tpl, edited: !!body.edited, msgAt: String(body.msgAt || ""), by: user.email };
+          if (op) {
+            const rc = C.resolveCancel(await getOrder(orderId));
+            if (rc.cat !== "cancel_ok") return res.status(409).json({ error: "這張訂單現在不能直接取消" + (rc.why ? "：" + rc.why : "") });
+            const c = await cancelOrder(orderId);
+            if (!c.ok) { await addLog(Object.assign({}, meta, { act: "failed", status: c.status })); return res.status(502).json({ error: "Shopline 沒有取消成功（" + c.status + "）", detail: c.detail }); }
+          }
           const r = await sendOrderMessage(orderId, text);
-          await addLog({ convId: orderId, orderNumber: String(body.orderNumber || ""), cat: String(body.cat || ""), act: r.ok ? "sent" : "failed", by: user.email, status: r.status });
-          if (r.ok && body.msgId) await db().ref(`/ordermsg/state/${orderId}`).update({ lastMsgId: String(body.msgId), act: "sent", at: Date.now() });
-          return res.status(r.ok ? 200 : 502).json(r.ok ? { ok: true, id: r.id } : { error: "Shopline 沒有收下這則回覆（" + r.status + "）", detail: r.detail });
+          await addLog(Object.assign({}, meta, { act: r.ok ? "sent" : "failed", status: r.status }));
+          if (r.ok) await db().ref(`/ordermsg/state/${orderId}`).update(Object.assign({ act: "sent", at: Date.now() }, body.msgId ? { lastMsgId: String(body.msgId) } : {}, tpl ? { lastTpl: tpl, lastTplAt: Date.now() } : {}));
+          if (!r.ok) return res.status(502).json({ error: (op ? "訂單已取消，但回覆沒有送出（" : "Shopline 沒有收下這則回覆（") + r.status + "）", detail: r.detail });
+          return res.json({ ok: true, id: r.id, cancelled: !!op });
+        }
+
+        // 改分類（客服覺得分錯時）
+        case "recat": {
+          const id = String(body.id || ""), to = String(body.to || "");
+          if (!isId(id) || !body.msgId) return res.status(400).json({ error: "對話編號不對" });
+          if (C.BASE_CATS.indexOf(to) < 0) return res.status(400).json({ error: "沒有這個類別" });
+          const from = String(body.from || "");
+          await db().ref(`/ordermsg/state/${id}`).update({ lastMsgId: String(body.msgId), cat: to, manual: true, act: "recat", at: Date.now(), orderNumber: String(body.orderNumber || "") });
+          await addLog({ src: "manual", convId: id, orderNumber: String(body.orderNumber || ""), cat: to, from, act: "recat", by: user.email, status: 0 });
+          return res.json({ ok: true });
+        }
+
+        // 近 7 天統計（只回數字）
+        case "stats": {
+          const s = await db().ref("/ordermsg/log").orderByKey().limitToLast(6000).get();
+          const since = Date.now() - 7 * 86400000;
+          const cats = {}, days = {};
+          const slot = (k) => cats[k] || (cats[k] = { n: 0, auto: 0, manual: 0, edited: 0, human: 0, skip: 0, dry: 0, wrong: 0, mins: 0, minsN: 0 });
+          const dayKey = (t) => new Date(t).toLocaleDateString("sv-SE", { timeZone: "Asia/Taipei" }).slice(5).replace("-", "/");
+          s.forEach((ch) => {
+            const r = ch.val(); if (!r || !(r.at >= since)) return;
+            if (r.act === "recat") { if (r.from) slot(r.from).wrong++; return; }
+            if (!r.cat) return;
+            const scan = r.src ? r.src === "scan" : (r.act === "dry" || r.act === "human" || r.act === "skip" || r.by === "排程");
+            const c = slot(r.cat);
+            if (scan) { c.n++; days[dayKey(r.at)] = (days[dayKey(r.at)] || 0) + 1; if (r.act === "sent") c.auto++; else if (r.act === "human") c.human++; else if (r.act === "skip") c.skip++; else if (r.act === "dry") c.dry++; }
+            else if (r.act === "sent" && r.src !== "notice") {
+              c.manual++; if (r.edited) c.edited++;
+              const t0 = Date.parse(r.msgAt || ""); if (t0 && r.at > t0) { c.mins += (r.at - t0) / 60000; c.minsN++; }
+            } else if (r.act === "sent") c.auto++;
+          });
+          const rows = Object.keys(cats).map((k) => Object.assign({ cat: k, label: k === "refund_notice" ? "退款完成通知" : (CATS[k] || {}).label || k }, cats[k], { avgMin: cats[k].minsN ? Math.round(cats[k].mins / cats[k].minsN) : null })).sort((a, b) => b.n - a.n);
+          const dlist = []; for (let i = 6; i >= 0; i--) { const k = dayKey(Date.now() - i * 86400000); dlist.push({ d: k, n: days[k] || 0 }); }
+          return res.json({ ok: true, rows, days: dlist });
         }
 
         // 標成已處理（不用回、或已在別處處理）
@@ -330,7 +433,7 @@ exports.ordermsg = onRequest(
           const id = String(body.id || "");
           if (!isId(id) || !body.msgId) return res.status(400).json({ error: "對話編號不對" });
           await db().ref(`/ordermsg/state/${id}`).update({ lastMsgId: String(body.msgId), cat: String(body.cat || "other"), act: "handled", at: Date.now(), orderNumber: String(body.orderNumber || "") });
-          await addLog({ convId: id, orderNumber: String(body.orderNumber || ""), cat: String(body.cat || ""), act: "handled", by: user.email, status: 0 });
+          await addLog({ src: "manual", convId: id, orderNumber: String(body.orderNumber || ""), cat: String(body.cat || ""), act: "handled", by: user.email, status: 0 });
           return res.json({ ok: true });
         }
 
@@ -347,7 +450,7 @@ exports.ordermsg = onRequest(
           const rows = await sheetRows(cfg.sheetId);
           const result = await recordToSheet(cfg, rows, { orderNumber: String(body.orderNumber || ""), orderId: isId(body.orderId) ? String(body.orderId) : id, msgId: tr.lastId }, tr.text, cat);
           await db().ref(`/ordermsg/state/${id}`).update({ rec: result });
-          await addLog({ convId: id, orderNumber: String(body.orderNumber || ""), cat, act: "recorded", rec: result, by: user.email, status: 0 });
+          await addLog({ src: "manual", convId: id, orderNumber: String(body.orderNumber || ""), cat, act: "recorded", rec: result, by: user.email, status: 0 });
           return res.json({ ok: true, result });
         }
 
@@ -365,7 +468,7 @@ exports.ordermsg = onRequest(
 
         case "config": {
           const cfg = await loadConfig();
-          return res.json({ ok: true, config: cfg, cats: CATS, templates: TEMPLATES, short: C.TPL_SHORT, groups: GROUPS, autoKeys: AUTO_KEYS(), sheetUrl: cfg.sheetId ? `https://docs.google.com/spreadsheets/d/${cfg.sheetId}/edit` : "" });
+          return res.json({ ok: true, config: cfg, cats: CATS, templates: TEMPLATES, short: C.TPL_SHORT, groups: GROUPS, baseCats: C.BASE_CATS, autoKeys: AUTO_KEYS(), sheetUrl: cfg.sheetId ? `https://docs.google.com/spreadsheets/d/${cfg.sheetId}/edit` : "" });
         }
 
         case "saveConfig": {

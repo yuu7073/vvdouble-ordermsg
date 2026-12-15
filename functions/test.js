@@ -1,6 +1,6 @@
 // 分類規則的單元測試（範例都是自己寫的句子，不放真實客人訊息）
 const assert = require("assert");
-const { classify, plan, resolveShip, parseReturn, sheetRow, refundLookup, pendingNotices, noticePlan, fill, maskDigits } = require("./classify");
+const { classify, plan, resolveShip, resolveCancel, CATS, BASE_CATS, GROUPS, TEMPLATES, TPL_SHORT, parseReturn, sheetRow, refundLookup, pendingNotices, noticePlan, fill, maskDigits } = require("./classify");
 const cases = [
   ["先不取消好了，可以幫我併單嗎", "modify"],
   ["幫我取消，我重下單", "cancel"],
@@ -82,4 +82,19 @@ assert.strictEqual(noticePlan(R({ refunded: true, amount: "" }), cfgR).ok, false
 assert.strictEqual(noticePlan(R({ refunded: true, method: "" }), cfgR).ok, false);
 assert.strictEqual(noticePlan(R({ refunded: true, method: "匯款" }), cfgR).ok, false); // 範本未設定
 assert.strictEqual(noticePlan(R({ refunded: true, orderId: "" }), cfgR).ok, false);
-console.log("ok", cases.length + 46, "checks");
+// 取消訂單
+const co = (ds, ps, status) => ({ status: status || "pending", order_number: "N9", order_delivery: { status: ds }, order_payment: { status: ps } });
+assert.strictEqual(resolveCancel(co("pending", "pending")).cat, "cancel_ok");
+assert.strictEqual(resolveCancel(co("pending", "completed")).cat, "cancel"); // 已付款要退款 → 人
+assert.strictEqual(resolveCancel(co("shipping", "pending")).cat, "cancel");
+assert.strictEqual(resolveCancel(co("shipped", "pending")).cat, "cancel_no");
+assert.strictEqual(resolveCancel(co("collected", "completed")).vars["訂單編號"], "N9");
+assert.strictEqual(resolveCancel(co("pending", "pending", "cancelled")).cat, "cancel");
+assert.strictEqual(resolveCancel(null).cat, "cancel");
+assert.strictEqual(plan("cancel_ok", { live: true, auto: { cancel_ok: true }, templates: { cancel_ok: "好的幫您取消" } }, {}).op, "cancel");
+assert.strictEqual(plan("cancel_no", { templates: { cancel_no: "訂單{訂單編號}已出貨" } }, { "訂單編號": "N9" }).text, "訂單N9已出貨");
+// 設定一致性：每個類別都有群組、每個範本都有短名
+Object.keys(CATS).forEach((k) => { assert(GROUPS.some((g) => g.cats.indexOf(k) >= 0), "no group: " + k); if (CATS[k].tpl) assert(TEMPLATES[CATS[k].tpl], "no template: " + k); });
+Object.keys(TEMPLATES).forEach((k) => assert(TPL_SHORT[k], "no short name: " + k));
+BASE_CATS.forEach((k) => assert(CATS[k], "bad base cat: " + k));
+console.log("ok", cases.length + 58, "checks");

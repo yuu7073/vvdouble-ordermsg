@@ -14,6 +14,8 @@ const CATS = {
   refund_wait:   { label: "退款進度・未退款", mode: "reply", tpl: "refund_wait" },
   refund_done:   { label: "退款進度・已退款", mode: "reply", tpl: "refund_done" },
   cancel:        { label: "取消訂單", mode: "human" },
+  cancel_ok:     { label: "取消訂單・可取消", mode: "reply", tpl: "cancel_ok", op: "cancel" },
+  cancel_no:     { label: "取消訂單・已出貨", mode: "reply", tpl: "cancel_no" },
   modify:        { label: "併單改單", mode: "reply", tpl: "modify" },
   ship_time:     { label: "出貨時間・現貨", mode: "reply", tpl: "ship_time" },
   ship_preorder: { label: "出貨時間・預購", mode: "reply", tpl: "ship_preorder" },
@@ -29,6 +31,8 @@ const TEMPLATES = {
   modify:       "訂單無法修改",
   ship_time:    "出貨時間（現貨訂單）",
   ship_preorder: "出貨時間（含預購商品的訂單）可用 {預購品項} {預計出貨日}",
+  cancel_ok:    "取消訂單：還沒出貨、未付款，工具會先取消訂單再回這則",
+  cancel_no:    "取消訂單：已出貨無法取消　可用 {訂單編號}",
   refund_wait:  "問退款進度：報表上還沒退款",
   refund_done:  "問退款進度：報表上已退款　可用 {退款日期} {退款方式} {退款金額}",
   refund_card:  "退款完成通知：退刷　可用 {退款金額} {退款日期}",
@@ -37,13 +41,13 @@ const TEMPLATES = {
 };
 
 // 範本短名（回覆區的快速切換用）
-const TPL_SHORT = { return_form: "退貨申請表", return_guide: "寄回說明", modify: "無法修改訂單", ship_time: "現貨出貨", ship_preorder: "預購出貨", refund_wait: "退款處理中", refund_done: "已退款", refund_card: "退刷通知", refund_credit: "購物金通知", refund_bank: "匯款通知" };
+const TPL_SHORT = { cancel_ok: "已幫您取消", cancel_no: "已出貨無法取消", return_form: "退貨申請表", return_guide: "寄回說明", modify: "無法修改訂單", ship_time: "現貨出貨", ship_preorder: "預購出貨", refund_wait: "退款處理中", refund_done: "已退款", refund_card: "退刷通知", refund_credit: "購物金通知", refund_bank: "匯款通知" };
 
 // 分類群組（畫面左側用）
 const GROUPS = [
   { key: "ship", label: "出貨", cats: ["ship_time", "ship_preorder", "ship_other"] },
   { key: "return", label: "退貨退款", cats: ["return_ask", "return_form", "return_other", "refund_status", "refund_wait", "refund_done", "refund_info"] },
-  { key: "order", label: "訂單異動", cats: ["cancel", "modify"] },
+  { key: "order", label: "訂單異動", cats: ["cancel", "cancel_ok", "cancel_no", "modify"] },
   { key: "product", label: "商品", cats: ["product"] },
   { key: "misc", label: "其他", cats: ["image", "other", "closing"] },
 ];
@@ -147,6 +151,22 @@ function resolveShip(order) {
   return { cat: "ship_time", vars: {} };
 }
 
+// 客人要取消：看訂單狀態
+//   備貨中＋未付款 → 可以直接取消；已發貨／到店／取貨 → 回無法取消；其餘（已付款要退款、物流已受理…）轉人工
+function resolveCancel(order) {
+  const o = order || {};
+  if (!o.status) return { cat: "cancel", why: "訂單讀取失敗" };
+  if (o.status === "cancelled" || o.status === "removed") return { cat: "cancel", why: "訂單已經是取消狀態" };
+  if (o.status === "completed") return { cat: "cancel", why: "訂單已完成" };
+  const ds = (o.order_delivery || {}).status || "";
+  const ps = (o.order_payment || {}).status || "";
+  const vars = { "訂單編號": String(o.order_number || "") };
+  if (ds === "shipped" || ds === "arrived" || ds === "collected") return { cat: "cancel_no", vars };
+  if (ds !== "pending") return { cat: "cancel", why: "物流已受理，要人確認" };
+  if (ps !== "pending") return { cat: "cancel", why: "已付款，取消後要退款" };
+  return { cat: "cancel_ok", vars };
+}
+
 function fill(text, vars) {
   return String(text || "").replace(/\{([^{}]+)\}/g, (m, k) => (vars && vars[k] != null ? String(vars[k]) : m));
 }
@@ -212,7 +232,7 @@ function noticePlan(r, cfg) {
 //   cfg = { live, auto:{cat:bool}, templates:{key:text} }
 function plan(cat, cfg, vars) {
   const c = CATS[cat] || CATS.other;
-  const out = { cat, label: c.label, mode: c.mode, tpl: c.tpl || "", text: "", auto: false, why: "" };
+  const out = { cat, label: c.label, mode: c.mode, tpl: c.tpl || "", op: c.op || "", text: "", auto: false, why: "" };
   if (c.mode !== "reply") return out;
   const text = norm(((cfg || {}).templates || {})[c.tpl]);
   if (!text) { out.mode = "human"; out.why = "範本未設定"; return out; }
@@ -223,4 +243,7 @@ function plan(cat, cfg, vars) {
   return out;
 }
 
-module.exports = { CATS, TEMPLATES, TPL_SHORT, GROUPS, METHOD_TPL, classify, plan, resolveShip, parseReturn, sheetRow, refundLookup, pendingNotices, noticePlan, fill, maskDigits, norm };
+// 客服可以手動改成的類別（工具自己會再細分現貨／預購、可取消／已出貨…）
+const BASE_CATS = ["ship_time", "ship_other", "return_ask", "return_form", "return_other", "refund_status", "refund_info", "cancel", "modify", "product", "image", "other", "closing"];
+
+module.exports = { CATS, TEMPLATES, TPL_SHORT, GROUPS, METHOD_TPL, BASE_CATS, classify, plan, resolveShip, resolveCancel, parseReturn, sheetRow, refundLookup, pendingNotices, noticePlan, fill, maskDigits, norm };
