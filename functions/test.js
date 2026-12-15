@@ -108,6 +108,23 @@ assert.strictEqual(sheetRow(["t", "N", "x", "y", "退刷", "", 294, true, ""], 2
 // 11/10–12/16 訊息研究抓到的漏判
 [["正確的款式名稱: 測試上衣-白色\n數量:1\n原因:太大\n退款方式:購物金", "return_form"], ["你好 我訂購兩件商品 可是只有寄來一件", "defect"], ["我收到包裹裡面沒有背心", "defect"], ["請問我可以改宅配嗎？", "modify"]]
   .forEach(([t, want]) => assert.strictEqual(classify({ type: "text", text: t }).cat, want, t));
+// 一次發話：連續好幾則、參考客服上一句
+const CT = require("./classify").classifyTurn; const tp = (...t) => t.map((x) => (x === "[圖]" ? { type: "image", text: "" } : { type: "text", text: x }));
+const GUIDE = "需退貨的商品請用袋子包裝好 並於7日內使用《7-11交貨便》寄回 店名 : 美禎門市", ASKM = "想請問您的退款款項 是要選擇購物金還是匯款呢?";
+[[tp("收到的外套拉鍊是壞的 可以換一件新的嗎", "不好意思 想取消這張訂單", "退款方式想改成匯款\n銀行代碼:000\n銀行帳戶:000011112222"), "", "multi"],
+ [tp(".....", "請問什麼時候會出貨呢"), "", "ship_time"],
+ [tp("請問什麼時候會出貨", "謝謝"), "", "ship_time"],
+ [tp("請問什麼時候會出貨", "另外想問這件會不會透呢"), "", "multi"],
+ [tp("我要退貨", "款式名稱: 測試上衣-白色", "數量:1 原因:太大", "退款方式:購物金"), "", "return_form"],
+ [tp("銀行名稱:測試銀行", "銀行代碼:000", "銀行帳戶:000011112222"), ASKM, "refund_info"],
+ [tp("銀行代碼:000 銀行帳戶:000011112222", "另外請問什麼時候會退款呢"), "", "multi"],
+ [tp("購物金 謝謝"), ASKM, "refund_method"], [tp("匯款"), ASKM, "refund_method"], [tp("幫我退購物金就好"), "", "refund_method"],
+ [tp("購物金可以折抵嗎？"), ASKM, "other"], [tp("購物金 謝謝"), "", "closing".length ? "other" : ""],
+ [tp("[圖]"), GUIDE, "return_sent"], [tp("[圖]"), "", "image"], [tp("已寄出 再麻煩了", "[圖]"), GUIDE, "return_sent"],
+ [tp("不好意思晚提供了，已寄回，後續再麻煩了，謝謝。"), "", "return_sent"], [tp("請問已寄回的包裹收到了嗎"), GUIDE, "return_progress"],
+ [tp("您好 請問有收到包裹了嗎"), "", "return_progress"], [tp("好的 謝謝"), GUIDE, "closing"]]
+  .forEach(([parts, prev, want]) => assert.strictEqual(CT({ parts, prev }).cat, want, JSON.stringify(parts.map((x) => x.text || "[圖]"))));
+assert.strictEqual(require("./classify").pickRefundMethod("購物金或匯款都可以"), "");
 // 設定一致性：每個類別都有群組、每個範本都有短名
 Object.keys(CATS).forEach((k) => { assert(GROUPS.some((g) => g.cats.indexOf(k) >= 0), "no group: " + k); if (CATS[k].tpl) assert(TEMPLATES[CATS[k].tpl], "no template: " + k); });
 Object.keys(TEMPLATES).forEach((k) => assert(TPL_SHORT[k], "no short name: " + k));

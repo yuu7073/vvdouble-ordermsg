@@ -12,7 +12,7 @@ const { CATS, TEMPLATES, GROUPS, classify, plan, resolveShip, maskDigits, norm }
 const SHOPLINE_TOKEN = defineSecret("SHOPLINE_TOKEN"); // 與官網批次中心共用
 admin.initializeApp();
 
-const VERSION = "2026-12-16j";
+const VERSION = "2026-12-16k";
 const SL = "https://open.shopline.io/v1";
 const TOOL = "ordermsg";
 const MAX_AUTO_PER_SCAN = 20;
@@ -86,16 +86,18 @@ async function getThread(convId, limit) {
 }
 // 客人最後連續傳的幾則（中間沒有店家回覆）合起來判斷
 function trailingCustomer(thread) {
-  const texts = []; let hasImage = false, lastId = "";
+  const texts = [], parts = []; let hasImage = false, lastId = "", prev = "";
   for (const m of thread) { // 由新到舊
     if (m.note) continue;
-    if (m.byMerchant) break;
+    if (m.byMerchant) { prev = m.text || ""; break; }
     if (!lastId) lastId = m.id;
     if (m.type === "image") hasImage = true;
     if (m.text) texts.unshift(m.text);
+    parts.unshift({ type: m.type, text: m.text || "" });
   }
-  return { text: texts.join("\n"), hasImage, lastId };
+  return { text: texts.join("\n"), hasImage, lastId, parts, prev };
 }
+const baseOf = (tr) => C.classifyTurn({ parts: tr.parts, prev: tr.prev });
 async function getOrder(orderId) {
   const r = await slFetch(`/orders/${encodeURIComponent(orderId)}`);
   return r.status === 200 ? r.body : null;
@@ -152,9 +154,18 @@ function nowTaipei() {
   return new Date().toLocaleString("sv-SE", { timeZone: "Asia/Taipei" }).slice(0, 16).replace(/-/g, "/");
 }
 // 把一則退貨申請／匯款資料寫進報表。回傳 "added"｜"updated"｜"exists"
+const REC_CATS = ["return_form", "refund_info", "refund_method", "bank_ask"];
 async function recordToSheet(cfg, rows, it, text, cat) {
   const p = C.parseReturn(text);
   const orderNumber = String(it.orderNumber || ""), orderId = String(it.orderId || ""), msgId = String(it.msgId || "");
+  if (cat === "refund_method" || cat === "bank_ask") { // 客人只回了退款方式 → 寫進這張訂單還沒退款的那一列
+    const m = C.pickRefundMethod(text); if (!m) return "failed";
+    const target = rows.filter((r) => r.orderNumber === orderNumber && !r.refunded && r.row).pop();
+    if (target) { if (target.method === m) return "exists"; await sheetSet(cfg.sheetId, `E${target.row}`, [m]); target.method = m; return "updated"; }
+    const n0 = await sheetAppend(cfg.sheetId, [nowTaipei(), orderNumber, "", "", m, "", "", false, "", "", "只收到退款方式", orderId, msgId], rows);
+    rows.push(C.sheetRow([nowTaipei(), orderNumber, "", "", m, "", "", false, "", "", "", orderId, msgId], n0));
+    return "added";
+  }
   if (msgId && rows.some((r) => r.msgId === msgId)) return "exists";
   if (cat === "refund_info") {
     const mine = rows.filter((r) => r.orderNumber === orderNumber && !r.refunded);
@@ -182,7 +193,7 @@ async function getStates(ids) {
 
 // 一則客人訊息 → 類別＋處理方式（會視類別去讀訂單或報表）
 const DUP_WINDOW = 3 * 86400000; // 三天內同一張訂單不重複回同一個範本
-async function decide(base, it, cfg, lazyRows, st) {
+async function decide(base, it, cfg, lazyRows, st, text) {
   let cat = base.cat, vars = null, why = "", done = false;
   const oid = it.order_id || it.id;
   if (cat === "ship_time" || cat === "ship_preorder") { const sh = await shipOf(oid); cat = sh.cat; vars = sh.vars || null; why = sh.why || ""; }
@@ -192,6 +203,10 @@ async function decide(base, it, cfg, lazyRows, st) {
   if (cat === "refund_status" || cat === "refund_wait" || cat === "refund_done") {
     if (!cfg.sheetId) { cat = "refund_status"; why = "還沒設定報表"; }
     else { try { const lk = C.refundLookup(await lazyRows(), it.order_number); cat = lk.cat; vars = lk.vars || null; why = lk.why || ""; } catch (e) { cat = "refund_status"; why = "報表讀取失敗"; } }
+  }
+  if (cat === "refund_method") {
+    const m = C.pickRefundMethod(text);
+    if (!m) { cat = "other"; why = "看不出選哪一種退款方式"; } else if (m === "匯款") cat = "bank_ask"; else vars = { "退款方式": m };
   }
   const p = plan(cat, cfg, vars);
   if (why && !p.why) p.why = why;
@@ -247,9 +262,8 @@ async function runScan(by) {
     out.checked++;
     const text = (tr && tr.text) || (fromCustomer ? (lm.value || "") : "");
     let base;
-    if (tr) { base = tr.hasImage && !tr.text ? { cat: "image" } : classify({ type: "text", text }); if (tr.hasImage && base.cat === "other") base = { cat: "image" }; }
-    else base = classify({ type: lm.type, text });
-    const p = await decide(base, it, cfg, lazyRows, st);
+    base = tr ? baseOf(tr) : classify({ type: lm.type, text });
+    const p = await decide(base, it, cfg, lazyRows, st, text);
     if (!fromCustomer) p.auto = false; // 上面有內部備註＝客服看過了，只列待處理，不自動回
     if (!fromCustomer && p.done) { // 客人要取消、訂單已取消、客服也留了備註 → 已經處理完
       out.checked--;
@@ -257,14 +271,14 @@ async function runScan(by) {
       continue;
     }
     let rec = "";
-    if (cfg.record && cfg.sheetId && (p.cat === "return_form" || p.cat === "refund_info")) {
+    if (cfg.record && cfg.sheetId && REC_CATS.indexOf(p.cat) >= 0) {
       try { rec = await recordToSheet(cfg, await lazyRows(), { orderNumber: it.order_number, orderId: oid, msgId: (tr && tr.lastId) || lm.id }, text, p.cat); if (rec !== "exists") out.recorded++; }
       catch (e) { rec = "failed"; console.error("record", e.message); }
     }
     let act = p.mode === "skip" ? "skip" : p.mode === "human" ? "human" : "dry";
     let status = 0, op = "";
     // 回覆內容寫的是「已登記」，所以一定要真的寫進報表才自動回
-    const needRec = p.cat === "return_form" || p.cat === "refund_info";
+    const needRec = REC_CATS.indexOf(p.cat) >= 0;
     const recOk = rec === "added" || rec === "updated" || rec === "exists";
     if (p.mode === "reply" && p.auto && (!needRec || recOk) && out.sent < MAX_AUTO_PER_SCAN) {
       let go = true;
@@ -346,8 +360,14 @@ exports.ordermsg = onRequest(
               text: fromCustomer ? maskDigits(text) : String(text), cat: "", label: "", mode: "", why: "", auto: false, reply: "", tpl: "", op: "", act: st ? st.act : "", rec: st ? (st.rec || "") : "", manual: !!(st && st.manual) };
             if (!fromCustomer) return o;
             const done = st && (st.act === "sent" || st.act === "handled");
-            const base = st && st.cat ? { cat: st.cat, bank: st.bank } : classify({ type: lm.type, text: lm.value });
-            const p = done ? plan(base.cat, cfg, null) : await decide(base, it, cfg, lazyRows, st0);
+            let base;
+            if (st && st.cat) base = { cat: st.cat, bank: st.bank };
+            else { // 排程還沒看過的：自己讀對話，連續留的幾則、客服上一句都算進去
+              try { const tr = trailingCustomer(await getThread(it.id, 12)); base = baseOf(tr); if (tr.text) text = tr.text; } catch (e) { base = classify({ type: lm.type, text: lm.value }); }
+            }
+            const sub = { ship_preorder: "ship_time", cancel_ok: "cancel", cancel_no: "cancel", cancel_done: "cancel", refund_wait: "refund_status", refund_done: "refund_status", bank_ask: "refund_method" };
+            if (sub[base.cat]) base = { cat: sub[base.cat], bank: base.bank };
+            const p = done ? plan(base.cat, cfg, null) : await decide(base, it, cfg, lazyRows, st0, text);
             if (under) { p.auto = false; if (!p.why) p.why = "上面有內部備註"; }
             return Object.assign(o, { cat: p.cat, label: p.label, mode: p.mode, why: p.why, auto: p.auto, reply: p.mode === "reply" ? p.text : "", tpl: p.mode === "reply" ? p.tpl : "", op: p.mode === "reply" ? p.op : "" });
           }));
@@ -454,8 +474,8 @@ exports.ordermsg = onRequest(
           if (!cfg.sheetId) return res.status(400).json({ error: "還沒設定退貨退款報表" });
           const tr = trailingCustomer(await getThread(id, 12));
           if (!tr.text) return res.status(400).json({ error: "這則沒有文字可以登記" });
-          const base = classify({ type: "text", text: tr.text });
-          const cat = base.cat === "refund_info" ? "refund_info" : "return_form";
+          const base = baseOf(tr);
+          const cat = base.cat === "refund_info" || base.cat === "refund_method" ? base.cat : "return_form";
           const rows = await sheetRows(cfg.sheetId);
           const result = await recordToSheet(cfg, rows, { orderNumber: String(body.orderNumber || ""), orderId: isId(body.orderId) ? String(body.orderId) : id, msgId: tr.lastId }, tr.text, cat);
           await db().ref(`/ordermsg/state/${id}`).update({ rec: result });

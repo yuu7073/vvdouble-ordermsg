@@ -10,6 +10,11 @@ const CATS = {
   return_form:   { label: "退貨申請", mode: "reply", tpl: "return_guide" },
   return_ask:    { label: "詢問退貨", mode: "reply", tpl: "return_form" },
   return_other:  { label: "退貨後續", mode: "human" },
+  return_sent:   { label: "已寄回", mode: "reply", tpl: "return_sent" },
+  return_progress: { label: "問退貨包裹進度", mode: "human" },
+  refund_method: { label: "回覆退款方式", mode: "reply", tpl: "refund_method" },
+  bank_ask:      { label: "選匯款・還沒給帳戶", mode: "reply", tpl: "bank_ask" },
+  multi:         { label: "一次問好幾件事", mode: "human" },
   refund_status: { label: "退款進度", mode: "human" },
   refund_wait:   { label: "退款進度・未退款", mode: "reply", tpl: "refund_wait" },
   refund_done:   { label: "退款進度・已退款", mode: "reply", tpl: "refund_done" },
@@ -37,6 +42,9 @@ const TEMPLATES = {
   cancel_no:    "取消訂單：已出貨無法取消　可用 {訂單編號}",
   cancel_done:  "取消訂單：訂單本來就已經取消",
   refund_ack:   "收到匯款資料：已登記到報表",
+  return_sent:  "客人說已寄回、給寄件單據",
+  refund_method: "客人回覆退款方式（購物金／退刷），已登記　可用 {退款方式}",
+  bank_ask:     "客人選匯款但還沒給帳戶",
   defect:       "商品瑕疵：先請客人提供照片",
   refund_wait:  "問退款進度：報表上還沒退款",
   refund_done:  "問退款進度：報表上已退款　可用 {退款日期} {退款方式} {退款金額}",
@@ -46,15 +54,15 @@ const TEMPLATES = {
 };
 
 // 範本短名（回覆區的快速切換用）
-const TPL_SHORT = { cancel_done: "訂單已取消", refund_ack: "已收到匯款資料", defect: "瑕疵請提供照片", cancel_ok: "已幫您取消", cancel_no: "已出貨無法取消", return_form: "退貨申請表", return_guide: "寄回說明", modify: "無法修改訂單", ship_time: "現貨出貨", ship_preorder: "預購出貨", refund_wait: "退款處理中", refund_done: "已退款", refund_card: "退刷通知", refund_credit: "購物金通知", refund_bank: "匯款通知" };
+const TPL_SHORT = { return_sent: "已寄回收到", refund_method: "退款方式已登記", bank_ask: "請提供匯款帳戶", cancel_done: "訂單已取消", refund_ack: "已收到匯款資料", defect: "瑕疵請提供照片", cancel_ok: "已幫您取消", cancel_no: "已出貨無法取消", return_form: "退貨申請表", return_guide: "寄回說明", modify: "無法修改訂單", ship_time: "現貨出貨", ship_preorder: "預購出貨", refund_wait: "退款處理中", refund_done: "已退款", refund_card: "退刷通知", refund_credit: "購物金通知", refund_bank: "匯款通知" };
 
 // 分類群組（畫面左側用）
 const GROUPS = [
   { key: "ship", label: "出貨", cats: ["ship_time", "ship_preorder", "ship_other"] },
-  { key: "return", label: "退貨退款", cats: ["return_ask", "return_form", "return_other", "refund_status", "refund_wait", "refund_done", "refund_info"] },
+  { key: "return", label: "退貨退款", cats: ["return_ask", "return_form", "return_sent", "return_progress", "return_other", "refund_method", "bank_ask", "refund_info", "refund_status", "refund_wait", "refund_done"] },
   { key: "order", label: "訂單異動", cats: ["cancel", "cancel_ok", "cancel_no", "cancel_done", "modify"] },
   { key: "product", label: "商品", cats: ["product", "defect"] },
-  { key: "misc", label: "其他", cats: ["image", "other", "closing"] },
+  { key: "misc", label: "其他", cats: ["multi", "image", "other", "closing"] },
 ];
 const METHOD_TPL = { "退刷": "refund_card", "購物金": "refund_credit", "匯款": "refund_bank" };
 
@@ -177,6 +185,60 @@ function resolveCancel(order) {
   return { cat: "cancel_ok", vars };
 }
 
+// 客人只講了退款方式（購物金／退刷／匯款）
+function pickRefundMethod(text) {
+  const t = norm(text);
+  const hits = [/刷退|退刷|信用卡/.test(t) ? "退刷" : "", /購物金/.test(t) ? "購物金" : "", /匯款|轉帳|匯回|匯到/.test(t) ? "匯款" : ""].filter(Boolean);
+  return hits.length === 1 ? hits[0] : "";
+}
+
+// 參考客服上一句（prev）再判一次：同一句話在不同階段意思不同
+function withContext(base, text, prev, hasImage) {
+  const c = base.cat;
+  const t = norm(text), q = hasQuestion(t);
+  const SENT = /已寄回|已寄出|寄件了|寄出了|已經寄|寄回了|寄出去了|寄件(?:收據|單據|編號|代碼)|繳款證明|交貨便(?:代碼|單號)/;
+  // 客人說「已寄出」會先被當成問出貨，其實是退貨寄回
+  if ((c === "ship_time" || c === "ship_other") && !q && SENT.test(t)) return { cat: "return_sent" };
+  if (c !== "other" && c !== "closing" && c !== "return_other" && c !== "image") return base;
+  const askedMethod = /購物金還是|退款款項|退款方式/.test(prev);
+  const sentGuide = /交貨便|寄回|美禎/.test(prev);
+  if (!q && t.length <= 30 && pickRefundMethod(t) && (askedMethod || /退款|退費|退回|幫我退|我要退|想退/.test(t))) return { cat: "refund_method" };
+  if (!q && SENT.test(t)) return { cat: "return_sent" };
+  if (sentGuide && hasImage && (!t || (!q && t.length <= 30))) return { cat: "return_sent" };
+  if (q && /(?:收到|處理到|處理好).{0,6}(?:包裹|退貨)|(?:包裹|退貨).{0,8}(?:收到|處理)/.test(t)) return { cat: "return_progress" };
+  return base;
+}
+
+const FAMILY = { ship_time: "ship", ship_other: "ship", return_ask: "return", return_form: "return", return_sent: "return", return_other: "return", return_progress: "return",
+  refund_info: "return", refund_method: "return", refund_status: "refund", cancel: "cancel", modify: "modify", product: "product", defect: "defect", other: "other" };
+
+// 一次客人發話（可能連續留了好幾則）→ 類別
+//   turn = { parts: [{ type, text }]（由舊到新）, prev: 客服上一則公開回覆 }
+function classifyTurn(turn) {
+  const parts = ((turn && turn.parts) || []).filter((p) => p && (norm(p.text) || p.type === "image"));
+  const prev = norm(turn && turn.prev);
+  const hasImage = parts.some((p) => p.type === "image");
+  const texts = parts.map((p) => norm(p.text)).filter(Boolean);
+  const all = texts.join("\n");
+  if (!all) return hasImage ? withContext({ cat: "image" }, "", prev, true) : { cat: "other" };
+  let whole = withContext(classify({ type: "text", text: all }), all, prev, hasImage);
+  if (hasImage && whole.cat === "other") whole = { cat: "image" };
+  if (texts.length < 2) return whole;
+  // 每一則各判一次：講到兩件以上不同的事 → 給人看，免得只回其中一件
+  const kinds = [];
+  texts.forEach((t) => {
+    const c = withContext(classify({ type: "text", text: t }), t, prev, false).cat;
+    if (c === "closing" || c === "image") return;
+    if (c === "other" && !(hasQuestion(t) || t.length >= 15)) return;
+    const f = FAMILY[c] || c;
+    if (kinds.indexOf(f) < 0) kinds.push(f);
+  });
+  const formLike = whole.cat === "return_form" || whole.cat === "refund_info";
+  const real = formLike ? kinds.filter((k) => k !== "other" && k !== "return") : kinds;
+  if ((formLike && real.length >= 1) || (!formLike && real.length >= 2)) return { cat: "multi", bank: !!whole.bank, kinds: kinds.length };
+  return whole;
+}
+
 function fill(text, vars) {
   return String(text || "").replace(/\{([^{}]+)\}/g, (m, k) => (vars && vars[k] != null ? String(vars[k]) : m));
 }
@@ -256,6 +318,6 @@ function plan(cat, cfg, vars) {
 }
 
 // 客服可以手動改成的類別（工具自己會再細分現貨／預購、可取消／已出貨…）
-const BASE_CATS = ["ship_time", "ship_other", "return_ask", "return_form", "return_other", "refund_status", "refund_info", "cancel", "modify", "product", "defect", "image", "other", "closing"];
+const BASE_CATS = ["ship_time", "ship_other", "return_ask", "return_form", "return_sent", "refund_method", "return_other", "refund_status", "refund_info", "cancel", "modify", "product", "defect", "image", "other", "closing"];
 
-module.exports = { CATS, TEMPLATES, TPL_SHORT, GROUPS, METHOD_TPL, BASE_CATS, classify, plan, resolveShip, resolveCancel, parseReturn, sheetRow, refundLookup, pendingNotices, noticePlan, fill, maskDigits, norm };
+module.exports = { CATS, TEMPLATES, TPL_SHORT, GROUPS, METHOD_TPL, BASE_CATS, classify, classifyTurn, withContext, pickRefundMethod, plan, resolveShip, resolveCancel, parseReturn, sheetRow, refundLookup, pendingNotices, noticePlan, fill, maskDigits, norm };
