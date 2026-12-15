@@ -1,6 +1,6 @@
 // 分類規則的單元測試（範例都是自己寫的句子，不放真實客人訊息）
 const assert = require("assert");
-const { classify, plan, resolveShip, fill, maskDigits } = require("./classify");
+const { classify, plan, resolveShip, parseReturn, sheetRow, refundLookup, pendingNotices, noticePlan, fill, maskDigits } = require("./classify");
 const cases = [
   ["先不取消好了，可以幫我併單嗎", "modify"],
   ["幫我取消，我重下單", "cancel"],
@@ -54,4 +54,32 @@ assert.strictEqual(fill("預計{預計出貨日}出貨 {其他}", { "預計出�
 const cfgP = { live: true, auto: { ship_preorder: true }, templates: { ship_preorder: "{預購品項}\n預計{預計出貨日}開始出貨" } };
 assert.strictEqual(plan("ship_preorder", cfgP, r1.vars).text, "外套-紫色\n毛衣-咖色\n預計2027/02/03開始出貨");
 assert.strictEqual(plan("ship_preorder", cfgP, null).mode, "human"); // 欄位沒填到不送
-console.log("ok", cases.length + 24, "checks");
+// 退貨訊息 → 報表欄位
+const pr = parseReturn("我要退貨\n1.正確的款式名稱:\n測試上衣-白色\n\n2.數量:1\n\n3.退貨原因:不適合\n\n4.退款方式(擇一)：匯款\n\n如欲申請匯款請協助提供以下資訊 ：\n\n#請勿以圖片回傳以利資料快速核對\n\n銀行名稱:測試銀行\n\n銀行代碼:700\n\n銀行帳戶:0001234 5678901");
+assert.strictEqual(pr.method, "匯款"); assert.strictEqual(pr.reason, "不適合");
+assert.strictEqual(pr.items, "正確的款式名稱:\n測試上衣-白色\n數量:1");
+assert.strictEqual(pr.bank, "銀行名稱:測試銀行\n銀行代碼:700\n銀行帳戶:0001234 5678901");
+const pr2 = parseReturn("退貨款式名稱：長裙-黑色\n數量：1\n原因：尺寸太大\n退貨款式名稱：背心-杏色\n數量：1\n原因：材質不適合\n退款方式：信用卡刷退\n謝謝！");
+assert.strictEqual(pr2.method, "退刷"); assert.strictEqual(pr2.reason, "尺寸太大；材質不適合"); assert.strictEqual(pr2.bank, "");
+assert.strictEqual(pr2.items, "退貨款式名稱：長裙-黑色\n數量：1\n退貨款式名稱：背心-杏色\n數量：1");
+assert.strictEqual(parseReturn("退款方式選擇匯款\n以下提供匯入帳戶資訊：\n匯入：郵局700\n帳號：00012345678901\n戶名：測試\n謝謝").method, "匯款");
+assert.strictEqual(parseReturn("退款方式：購物金/退刷/匯款").method, "");
+// 報表查詢
+const R = (o) => Object.assign({ row: 2, orderNumber: "N1", method: "退刷", amount: "990", refunded: false, refundDate: "", notified: "", orderId: "a".repeat(24) }, o);
+assert.strictEqual(sheetRow(["t", "N1", "x", "", "退刷", "", "990", "TRUE", "12/5", "", "", "a".repeat(24), "m"], 5).refunded, true);
+assert.strictEqual(sheetRow(["t", "N1", "x", "", "", "", "", false], 5).refunded, false);
+assert.strictEqual(refundLookup([], "N1").cat, "refund_status");
+assert.strictEqual(refundLookup([R({})], "N1").cat, "refund_wait");
+assert.strictEqual(refundLookup([R({ refunded: true, refundDate: "12/5" })], "N1").vars["退款日期"], "12/5");
+assert.strictEqual(refundLookup([R({ refunded: true }), R({ row: 3 })], "N1").cat, "refund_wait"); // 同訂單還有一筆沒退
+assert.strictEqual(refundLookup([R({ orderNumber: "N2", refunded: true })], "N1").cat, "refund_status");
+const cfgR = { live: true, auto: { refund_done: true }, templates: { refund_done: "已於{退款日期}完成{退款方式}", refund_card: "已退刷 金額為${退款金額}", refund_wait: "還需要幾天" } };
+assert.strictEqual(plan("refund_done", cfgR, { "退款日期": "12/5", "退款方式": "退刷", "退款金額": "990" }).text, "已於12/5完成退刷");
+assert.strictEqual(plan("refund_done", cfgR, { "退款日期": "", "退款方式": "退刷", "退款金額": "990" }).mode, "human"); // 日期沒填不送
+assert.strictEqual(pendingNotices([R({}), R({ refunded: true }), R({ refunded: true, notified: "x" })]).length, 1);
+assert.strictEqual(noticePlan(R({ refunded: true }), cfgR).text, "已退刷 金額為$990");
+assert.strictEqual(noticePlan(R({ refunded: true, amount: "" }), cfgR).ok, false);
+assert.strictEqual(noticePlan(R({ refunded: true, method: "" }), cfgR).ok, false);
+assert.strictEqual(noticePlan(R({ refunded: true, method: "匯款" }), cfgR).ok, false); // 範本未設定
+assert.strictEqual(noticePlan(R({ refunded: true, orderId: "" }), cfgR).ok, false);
+console.log("ok", cases.length + 46, "checks");

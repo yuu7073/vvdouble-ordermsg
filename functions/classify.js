@@ -11,6 +11,8 @@ const CATS = {
   return_ask:    { label: "詢問退貨", mode: "reply", tpl: "return_form" },
   return_other:  { label: "退貨後續", mode: "human" },
   refund_status: { label: "退款進度", mode: "human" },
+  refund_wait:   { label: "退款進度・未退款", mode: "reply", tpl: "refund_wait" },
+  refund_done:   { label: "退款進度・已退款", mode: "reply", tpl: "refund_done" },
   cancel:        { label: "取消訂單", mode: "human" },
   modify:        { label: "併單改單", mode: "reply", tpl: "modify" },
   ship_time:     { label: "出貨時間・現貨", mode: "reply", tpl: "ship_time" },
@@ -27,7 +29,25 @@ const TEMPLATES = {
   modify:       "訂單無法修改",
   ship_time:    "出貨時間（現貨訂單）",
   ship_preorder: "出貨時間（含預購商品的訂單）可用 {預購品項} {預計出貨日}",
+  refund_wait:  "問退款進度：報表上還沒退款",
+  refund_done:  "問退款進度：報表上已退款　可用 {退款日期} {退款方式} {退款金額}",
+  refund_card:  "退款完成通知：退刷　可用 {退款金額} {退款日期}",
+  refund_credit: "退款完成通知：購物金　可用 {退款金額} {退款日期}",
+  refund_bank:  "退款完成通知：匯款　可用 {退款金額} {退款日期}",
 };
+
+// 範本短名（回覆區的快速切換用）
+const TPL_SHORT = { return_form: "退貨申請表", return_guide: "寄回說明", modify: "無法修改訂單", ship_time: "現貨出貨", ship_preorder: "預購出貨", refund_wait: "退款處理中", refund_done: "已退款", refund_card: "退刷通知", refund_credit: "購物金通知", refund_bank: "匯款通知" };
+
+// 分類群組（畫面左側用）
+const GROUPS = [
+  { key: "ship", label: "出貨", cats: ["ship_time", "ship_preorder", "ship_other"] },
+  { key: "return", label: "退貨退款", cats: ["return_ask", "return_form", "return_other", "refund_status", "refund_wait", "refund_done", "refund_info"] },
+  { key: "order", label: "訂單異動", cats: ["cancel", "modify"] },
+  { key: "product", label: "商品", cats: ["product"] },
+  { key: "misc", label: "其他", cats: ["image", "other", "closing"] },
+];
+const METHOD_TPL = { "退刷": "refund_card", "購物金": "refund_credit", "匯款": "refund_bank" };
 
 function norm(s) {
   return String(s || "").replace(/\r/g, "").trim();
@@ -131,6 +151,63 @@ function fill(text, vars) {
   return String(text || "").replace(/\{([^{}]+)\}/g, (m, k) => (vars && vars[k] != null ? String(vars[k]) : m));
 }
 
+// ---------- 退貨退款報表 ----------
+// 把客人的退貨訊息拆成報表欄位（拆不準的留給客服修，原文都在品項欄）
+function parseReturn(text) {
+  const lines = norm(text).split("\n").map((l) => l.trim()).filter(Boolean);
+  const bank = [], reasons = [], items = []; let method = "";
+  const pickMethod = (l) => {
+    const hits = [/刷退|退刷|信用卡/.test(l) ? "退刷" : "", /購物金/.test(l) ? "購物金" : "", /匯款|轉帳/.test(l) ? "匯款" : ""].filter(Boolean);
+    return hits.length === 1 ? hits[0] : "";
+  };
+  lines.forEach((l) => {
+    if (/請勿以圖片|如欲申請匯款|請協助提供以下資訊/.test(l)) return;
+    if (/退款方式/.test(l)) { const m = pickMethod(l.replace(/退款方式(?:\(擇一\))?\s*[:：]?/, "")); if (m) method = m; return; }
+    if (/銀行|郵局|戶名|代碼|帳戶|帳號|匯入/.test(l)) { bank.push(l); return; }
+    const r = l.match(/原因\s*[:：]\s*(.+)/);
+    if (r) { reasons.push(r[1].trim()); return; }
+    if (/^(?:您好|你好|哈囉|謝謝|感謝|麻煩|我要退貨|想退貨|不好意思)[\s~～!！。，,]*$/.test(l)) return;
+    items.push(l.replace(/^\d+\s*[.、)]\s*/, ""));
+  });
+  if (!method && bank.length) method = "匯款";
+  return { items: items.join("\n"), reason: reasons.join("；"), method, bank: bank.join("\n") };
+}
+
+// 報表一列（A 到 M 欄）→ 物件
+function sheetRow(arr, rowNumber) {
+  const a = arr || [];
+  const t = (i) => norm(a[i] == null ? "" : String(a[i]));
+  return { row: rowNumber, at: t(0), orderNumber: t(1), items: t(2), reason: t(3), method: t(4), bank: t(5), amount: t(6),
+    refunded: a[7] === true || /^true$/i.test(t(7)), refundDate: t(8), notified: t(9), note: t(10), orderId: t(11), msgId: t(12) };
+}
+
+// 客人問退款進度：查報表
+function refundLookup(rows, orderNumber) {
+  const mine = (rows || []).filter((r) => r.orderNumber && r.orderNumber === String(orderNumber || ""));
+  if (!mine.length) return { cat: "refund_status", why: "報表上沒有這張訂單" };
+  const done = mine.filter((r) => r.refunded);
+  if (done.length === mine.length) {
+    const r = done[done.length - 1];
+    return { cat: "refund_done", vars: { "退款日期": r.refundDate, "退款方式": r.method, "退款金額": r.amount } };
+  }
+  return { cat: "refund_wait", vars: {} };
+}
+
+// 助理勾了已退款、還沒通知客人的列
+function pendingNotices(rows) {
+  return (rows || []).filter((r) => r.refunded && !r.notified && r.orderNumber);
+}
+function noticePlan(r, cfg) {
+  const tpl = METHOD_TPL[r.method];
+  if (!tpl) return { ok: false, why: "退款方式沒填" };
+  if (!/^[a-f0-9]{24}$/.test(r.orderId)) return { ok: false, why: "這列不是工具登記的，沒有訂單ID" };
+  const text = norm(((cfg || {}).templates || {})[tpl]);
+  if (!text) return { ok: false, why: "範本未設定" };
+  const out = fill(text, { "退款金額": r.amount, "退款日期": r.refundDate });
+  if (/\{[^{}]+\}/.test(out) || (/退款金額/.test(text) && !r.amount)) return { ok: false, why: "金額或日期沒填" };
+  return { ok: true, text: out, tpl };
+}
+
 // 依設定決定這一則要怎麼處理
 //   cfg = { live, auto:{cat:bool}, templates:{key:text} }
 function plan(cat, cfg, vars) {
@@ -140,9 +217,10 @@ function plan(cat, cfg, vars) {
   const text = norm(((cfg || {}).templates || {})[c.tpl]);
   if (!text) { out.mode = "human"; out.why = "範本未設定"; return out; }
   out.text = fill(text, vars);
+  if (vars && Object.keys(vars).some((k) => text.indexOf("{" + k + "}") >= 0 && !vars[k])) { out.mode = "human"; out.why = "報表上這個欄位還沒填"; out.text = ""; return out; }
   if (/\{[^{}]+\}/.test(out.text)) { out.mode = "human"; out.why = "範本有沒填到的欄位"; out.text = ""; return out; }
   out.auto = !!((cfg || {}).live && ((cfg || {}).auto || {})[cat]);
   return out;
 }
 
-module.exports = { CATS, TEMPLATES, classify, plan, resolveShip, fill, maskDigits, norm };
+module.exports = { CATS, TEMPLATES, TPL_SHORT, GROUPS, METHOD_TPL, classify, plan, resolveShip, parseReturn, sheetRow, refundLookup, pendingNotices, noticePlan, fill, maskDigits, norm };

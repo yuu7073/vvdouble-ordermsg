@@ -9,64 +9,179 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
 <style>
-:root{--bg:#F4F5F7;--card:#fff;--ink:#1F2430;--mute:#5B6372;--faint:#8A91A0;--line:#DDE1E7;--soft:#EEF0F4;--ok:#1B7F4B;--okbg:#E4F4EA;--warn:#B45309;--warnbg:#FDF0DC;--bad:#B42318;--badbg:#FCE8E6;--blue:#1D4ED8;--bluebg:#E6EEFE}
+:root{
+  --bg:#F4F5F7;--card:#fff;--ink:#1F2430;--mute:#5B6372;--faint:#8A91A0;--line:#E2E5EA;--soft:#EEF0F4;--hover:#F7F8FA;
+  --ok:#1B7F4B;--okbg:#E4F4EA;--warn:#B45309;--warnbg:#FBF0DF;--bad:#B42318;--badbg:#FCE8E6;--blue:#2563EB;--bluebg:#E8EFFD;
+  --g-ship:#2563EB;--g-ship-bg:#E8EFFD;--g-return:#B45309;--g-return-bg:#FBF0DF;--g-order:#BE3A2B;--g-order-bg:#FBE9E6;--g-product:#0F766E;--g-product-bg:#E0F3F0;--g-misc:#6B7280;--g-misc-bg:#EEF0F4;
+  --sh:0 1px 3px rgba(16,24,40,.08);
+}
 *{box-sizing:border-box}
-html,body{margin:0}
-body{background:var(--bg);color:var(--ink);font:12.5px/1.6 "Noto Sans TC",system-ui,-apple-system,"Segoe UI","Microsoft JhengHei",sans-serif}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--ink);font:12.5px/1.6 "Noto Sans TC",system-ui,-apple-system,"Segoe UI","Microsoft JhengHei",sans-serif;-webkit-font-smoothing:antialiased}
 button{font:inherit;color:inherit;cursor:pointer}
-#app{display:none}
-.top{position:sticky;top:0;z-index:20;background:var(--card);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:12px;padding:10px 18px;flex-wrap:wrap}
-.brand{font-size:15px;font-weight:700;letter-spacing:.02em}
+input,textarea{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--ink);outline-offset:1px}
+#app{display:none;height:100vh;flex-direction:column}
+
+/* 上方列 */
+.top{flex:none;background:var(--card);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:14px;padding:0 18px;height:54px}
+.brand{display:flex;align-items:center;gap:8px;font-size:15px;font-weight:700}
+.brand svg{width:18px;height:18px}
 .sp{flex:1}
 .seg{display:inline-flex;background:var(--soft);border-radius:9px;padding:3px;gap:2px}
-.seg button{border:0;background:transparent;border-radius:7px;padding:0 13px;height:28px;display:inline-flex;align-items:center;justify-content:center;line-height:1;color:var(--mute);font-weight:500}
+.seg button{border:0;background:transparent;border-radius:7px;padding:0 14px;height:28px;display:inline-flex;align-items:center;justify-content:center;gap:6px;line-height:1;color:var(--mute);font-weight:500;white-space:nowrap}
+.seg button:hover{color:var(--ink)}
 .seg button.on{background:var(--ink);color:#fff}
-.btn{border:1px solid var(--line);background:#fff;border-radius:8px;height:30px;padding:0 12px;display:inline-flex;align-items:center;justify-content:center;gap:6px;line-height:1;font-weight:500}
+.seg.sm button{height:24px;padding:0 10px;font-size:12px}
+.badge{display:inline-grid;place-items:center;min-width:18px;height:16px;padding:0 5px;border-radius:8px;background:var(--bad);color:#fff;font-size:10.5px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums}
+.mode{display:inline-flex;align-items:center;gap:7px;height:28px;padding:0 11px;border-radius:999px;background:var(--soft);color:var(--mute);font-weight:500;line-height:1}
+.mode i{width:7px;height:7px;border-radius:50%;background:var(--faint)}
+.mode.live{background:var(--okbg);color:var(--ok)}.mode.live i{background:var(--ok)}
+.btn{border:1px solid var(--line);background:#fff;border-radius:8px;height:30px;padding:0 12px;display:inline-flex;align-items:center;justify-content:center;gap:6px;line-height:1;font-weight:500;text-decoration:none;color:var(--ink);white-space:nowrap}
 .btn:hover{border-color:var(--ink)}
 .btn.pri{background:var(--ink);border-color:var(--ink);color:#fff}
+.btn.pri:hover{background:#000}
 .btn.warn{background:var(--bad);border-color:var(--bad);color:#fff}
-.btn:disabled{opacity:.5;cursor:default}
-.btn svg{width:14px;height:14px;display:block}
+.btn.ghost{border-color:transparent;color:var(--mute)}
+.btn.ghost:hover{background:var(--soft);color:var(--ink)}
+.btn:disabled{opacity:.45;cursor:default}
+.btn svg{width:14px;height:14px;display:block;flex:none}
 .who{color:var(--mute);font-size:12px}
-.pill{display:inline-flex;align-items:center;justify-content:center;height:22px;padding:0 9px;border-radius:999px;line-height:1;font-size:11.5px;font-weight:500;background:var(--soft);color:var(--mute);white-space:nowrap}
-.pill.ok{background:var(--okbg);color:var(--ok)}.pill.warn{background:var(--warnbg);color:var(--warn)}.pill.bad{background:var(--badbg);color:var(--bad)}.pill.blue{background:var(--bluebg);color:var(--blue)}.pill.ink{background:var(--ink);color:#fff}
-main{max-width:980px;margin:0 auto;padding:16px 18px 60px}
-.chips{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 12px}
-.chips button{border:1px solid var(--line);background:#fff;border-radius:999px;height:28px;padding:0 11px;display:inline-flex;align-items:center;justify-content:center;gap:6px;line-height:1;color:var(--mute)}
-.chips button b{font-weight:700;color:var(--ink)}
-.chips button.on{background:var(--ink);border-color:var(--ink);color:#fff}.chips button.on b{color:#fff}
-.card{background:var(--card);border-radius:12px;box-shadow:0 1px 3px rgba(16,24,40,.08);padding:13px 15px;margin:0 0 10px}
-.card .hd{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 7px}
-.card .no{font-family:ui-monospace,Consolas,monospace;font-size:12px;font-weight:600;color:var(--ink);text-decoration:none}
-.card .no:hover{text-decoration:underline}
-.card .tm{color:var(--faint);font-size:11.5px}
-.card .tx{white-space:pre-wrap;word-break:break-word;font-size:13px}
-.card .rp{margin:10px 0 0;border:1px solid var(--line);border-radius:9px;padding:9px 11px;background:#FAFBFC}
-.card .rp .lb{font-size:11.5px;color:var(--mute);margin:0 0 4px}
-.card .rp .rt{white-space:pre-wrap;word-break:break-word;color:var(--ink);max-height:132px;overflow:auto}
-.card .ft{display:flex;align-items:center;gap:8px;margin:10px 0 0}
-.card .ft .msg{font-size:12px;color:var(--mute)}
-.link{border:0;background:none;padding:0;color:var(--mute);text-decoration:underline;font-size:12px}
-.thr{margin:10px 0 0;border-top:1px dashed var(--line);padding:9px 0 0;display:none}
-.thr .m{margin:0 0 7px;padding:6px 9px;border-radius:8px;background:var(--soft);white-space:pre-wrap;word-break:break-word;max-width:86%}
-.thr .m.me{background:#E9EEF8;margin-left:auto}.thr .m.note{background:#FFF7E0}
-.thr .m i{display:block;font-style:normal;font-size:11px;color:var(--faint)}
-.empty{color:var(--faint);text-align:center;padding:36px 0}
-.pager{display:flex;align-items:center;justify-content:center;gap:10px;margin:14px 0 0}
-.box{background:var(--card);border-radius:12px;box-shadow:0 1px 3px rgba(16,24,40,.08);padding:15px 16px;margin:0 0 12px}
-.box h3{font-size:13.5px;margin:0 0 10px}
-.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-.sw{display:inline-flex;align-items:center;gap:7px;font-weight:500}
-.sw input{width:16px;height:16px;margin:0;accent-color:var(--ink)}
-.tp{border-top:1px solid var(--soft);padding:12px 0 0;margin:12px 0 0}
-.tp .nm{font-weight:700}
-.tp textarea{display:block;width:100%;min-height:92px;margin:8px 0 0;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font:inherit;font-size:13px;color:var(--ink);resize:vertical;background:#fff}
-.tp textarea:focus{outline:none;border-color:var(--ink)}
-.hint{color:var(--faint);font-size:11.5px}
-table{width:100%;border-collapse:collapse}
-th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--soft);font-size:12px;white-space:nowrap}
-th{color:var(--mute);font-weight:500}
+
+/* 工作台 */
+.view{flex:1;min-height:0;display:none}
+.desk{flex-direction:column;padding:14px 18px 16px;gap:12px}
+.stats{flex:none;display:flex;gap:10px;align-items:stretch}
+.stat{flex:1;max-width:190px;background:var(--card);border:1px solid transparent;border-radius:12px;box-shadow:var(--sh);padding:10px 14px;text-align:left;display:flex;flex-direction:column;gap:2px}
+.stat:hover{border-color:var(--line)}
+.stat.on{border-color:var(--ink)}
+.stat b{font-size:22px;font-weight:700;line-height:1.15;font-variant-numeric:tabular-nums}
+.stat span{color:var(--mute);font-size:12px;display:flex;align-items:center;gap:6px}
+.stat span i{width:7px;height:7px;border-radius:50%}
+.scan{margin-left:auto;align-self:center;text-align:right;color:var(--faint);font-size:11.5px;line-height:1.5}
+.cols{flex:1;min-height:0;display:grid;grid-template-columns:186px minmax(300px,380px) minmax(0,1fr);gap:12px}
+.pane{background:var(--card);border-radius:12px;box-shadow:var(--sh);min-height:0;display:flex;flex-direction:column;overflow:hidden}
+
+.rail{padding:8px;overflow:auto}
+.rg{display:flex;align-items:center;gap:8px;width:100%;border:0;background:none;border-radius:8px;padding:7px 9px;text-align:left;font-weight:500}
+.rg:hover{background:var(--hover)}
+.rg.on{background:var(--ink);color:#fff}
+.rg i{width:8px;height:8px;border-radius:50%;flex:none}
+.rg span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rg em{font-style:normal;color:var(--faint);font-size:11.5px;font-variant-numeric:tabular-nums}
+.rg.on em{color:rgba(255,255,255,.75)}
+.rg.sub{padding:5px 9px 5px 25px;font-weight:400;color:var(--mute)}
+.rg.sub.on{color:#fff}
+.rsep{height:1px;background:var(--soft);margin:6px 4px}
+
+.lhead{flex:none;padding:10px;border-bottom:1px solid var(--soft);display:flex;gap:8px;align-items:center}
+.search{flex:1;display:flex;align-items:center;gap:7px;border:1px solid var(--line);border-radius:8px;padding:0 9px;height:30px;background:#fff}
+.search:focus-within{border-color:var(--ink)}
+.search svg{width:14px;height:14px;color:var(--faint);flex:none}
+.search input{flex:1;min-width:0;border:0;outline:0;background:none;font-size:12.5px}
+.rows{flex:1;overflow:auto}
+.row{position:relative;display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--soft);background:none;padding:10px 12px 10px 15px}
+.row:hover{background:var(--hover)}
+.row.sel{background:#F0F2F6}
+.row .bar{position:absolute;left:0;top:10px;bottom:10px;width:3px;border-radius:0 3px 3px 0}
+.row.sel .bar{top:0;bottom:0;border-radius:0}
+.row .r1{display:flex;align-items:center;gap:8px}
+.tag{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:6px;font-size:11.5px;font-weight:500;line-height:1;white-space:nowrap}
+.row .tm{margin-left:auto;color:var(--faint);font-size:11px;white-space:nowrap}
+.row .r2{margin:5px 0 4px;color:var(--ink);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word;line-height:1.5}
+.row .r3{display:flex;align-items:center;gap:8px;color:var(--faint);font-size:11px}
+.row .no{font-variant-numeric:tabular-nums}
+.st{margin-left:auto;display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.st i{width:6px;height:6px;border-radius:50%}
+.lfoot{flex:none;display:none;align-items:center;justify-content:center;gap:10px;padding:8px;border-top:1px solid var(--soft)}
+.empty{color:var(--faint);text-align:center;padding:40px 16px}
 .err{color:var(--bad)}
+
+.detail{position:relative}
+.dempty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;color:var(--faint)}
+.dempty svg{width:34px;height:34px;opacity:.6}
+.dhead{flex:none;display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--soft)}
+.dhead .dno{font-size:15px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.3}
+.dhead .dsub{display:flex;align-items:center;gap:8px;margin-top:3px;color:var(--mute);font-size:12px;flex-wrap:wrap}
+.back{display:none}
+.dorder{flex:none;max-height:38%;overflow:auto;padding:12px 16px;border-bottom:1px solid var(--soft);background:#FBFBFC}
+.dscroll{flex:1;min-height:0;overflow:auto;padding:14px 16px}
+.obox{font-size:12.5px}
+.kv{display:flex;flex-wrap:wrap;gap:6px 18px;color:var(--mute)}
+.kv b{color:var(--ink);font-weight:500;margin-left:5px}
+.items{margin:8px 0 0;padding:8px 0 0;border-top:1px dashed var(--line);display:grid;gap:4px}
+.item{display:flex;align-items:baseline;gap:8px}
+.item .nm{flex:1;min-width:0;word-break:break-word}
+.item .q{color:var(--faint);font-variant-numeric:tabular-nums}
+.pill{display:inline-flex;align-items:center;justify-content:center;height:20px;padding:0 8px;border-radius:999px;line-height:1;font-size:11px;font-weight:500;background:var(--soft);color:var(--mute);white-space:nowrap}
+.pill.ok{background:var(--okbg);color:var(--ok)}.pill.warn{background:var(--warnbg);color:var(--warn)}.pill.bad{background:var(--badbg);color:var(--bad)}.pill.blue{background:var(--bluebg);color:var(--blue)}
+.thread{display:flex;flex-direction:column;gap:9px}
+.m{max-width:82%;padding:8px 11px;border-radius:12px 12px 12px 4px;background:var(--soft);white-space:pre-wrap;word-break:break-word;align-self:flex-start}
+.m.me{align-self:flex-end;background:var(--ink);color:#fff;border-radius:12px 12px 4px 12px}
+.m.note{align-self:flex-end;background:#FFF8E1;color:#6B4E00;border:1px dashed #E6CF8B;border-radius:10px}
+.m small{display:block;font-size:10.5px;opacity:.65;margin-bottom:2px}
+.composer{flex:none;border-top:1px solid var(--line);padding:11px 16px 13px;background:#FBFBFC}
+.tplbar{display:flex;gap:6px;overflow:auto;padding-bottom:8px;scrollbar-width:thin}
+.chip{flex:none;border:1px solid var(--line);background:#fff;border-radius:999px;height:24px;padding:0 10px;display:inline-flex;align-items:center;line-height:1;font-size:11.5px;color:var(--mute)}
+.chip:hover{border-color:var(--ink);color:var(--ink)}
+.chip.on{background:var(--ink);border-color:var(--ink);color:#fff}
+.composer textarea{display:block;width:100%;height:112px;border:1px solid var(--line);border-radius:10px;padding:9px 11px;font-size:13px;line-height:1.6;resize:vertical;background:#fff}
+.composer textarea:focus{outline:0;border-color:var(--ink)}
+.cbar{display:flex;align-items:center;gap:8px;margin-top:9px;flex-wrap:wrap}
+.cbar .msg{color:var(--mute);font-size:12px}
+
+/* 其他頁 */
+.page{overflow:auto;padding:16px 18px 40px}
+.wrap{max-width:1080px;margin:0 auto}
+.box{background:var(--card);border-radius:12px;box-shadow:var(--sh);padding:15px 16px;margin:0 0 12px}
+.box h3{font-size:13.5px;margin:0 0 12px;display:flex;align-items:center;gap:8px}
+.rowx{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.minis{display:flex;gap:22px;flex-wrap:wrap}
+.mini b{display:block;font-size:20px;line-height:1.2;font-variant-numeric:tabular-nums}
+.mini span{color:var(--mute);font-size:12px}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:8px 9px;border-bottom:1px solid var(--soft);font-size:12px;vertical-align:top}
+th{color:var(--mute);font-weight:500;white-space:nowrap;position:sticky;top:0;background:var(--card)}
+td.nw{white-space:nowrap;font-variant-numeric:tabular-nums}
+.cfg{display:grid;grid-template-columns:300px minmax(0,1fr);gap:12px;align-items:start}
+.swrow{display:flex;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--soft)}
+.swrow:first-of-type{border-top:0}
+.swrow span{flex:1;min-width:0}
+.swrow.main span{font-weight:700}
+.sw{position:relative;flex:none;width:34px;height:20px}
+.sw input{position:absolute;inset:0;opacity:0;margin:0;cursor:pointer;z-index:1}
+.sw i{position:absolute;inset:0;border-radius:999px;background:#CDD2DA;transition:background .15s}
+.sw i::after{content:"";position:absolute;left:2px;top:2px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.2);transition:transform .15s}
+.sw input:checked+i{background:var(--ink)}
+.sw input:checked+i::after{transform:translateX(14px)}
+.sw input:disabled{cursor:default}.sw input:disabled+i{opacity:.5}
+.grp{font-size:11.5px;color:var(--faint);margin:12px 0 2px}
+.tp{border:1px solid var(--line);border-radius:10px;padding:11px 12px;margin:0 0 10px}
+.tp .th{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 8px}
+.tp .th b{font-weight:700}
+.tp .th .cnt{margin-left:auto;color:var(--faint);font-size:11px;font-variant-numeric:tabular-nums}
+.tp textarea{display:block;width:100%;min-height:86px;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:13px;line-height:1.6;resize:vertical;background:#fff}
+.tp textarea:focus{outline:0;border-color:var(--ink)}
+.field{display:flex;gap:8px;align-items:center}
+.field input{flex:1;min-width:0;height:30px;border:1px solid var(--line);border-radius:8px;padding:0 10px;background:#fff}
+.field input:focus{outline:0;border-color:var(--ink)}
+.savebar{position:sticky;bottom:-40px;display:flex;align-items:center;justify-content:flex-end;gap:10px;padding:10px 0;margin:2px 0 -15px;background:var(--card);border-top:1px solid var(--soft)}
+#toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%) translateY(20px);background:var(--ink);color:#fff;border-radius:10px;padding:9px 16px;font-size:12.5px;box-shadow:0 6px 20px rgba(16,24,40,.22);opacity:0;pointer-events:none;transition:opacity .18s,transform .18s;z-index:50;max-width:80vw}
+#toast.on{opacity:1;transform:translateX(-50%) translateY(0)}
+#toast.bad{background:var(--bad)}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+@media (max-width:1020px){
+  .top{height:auto;flex-wrap:wrap;padding:8px 12px;gap:8px}
+  .desk{padding:10px 12px}
+  .stats{overflow:auto}.stat{min-width:120px}.scan{display:none}
+  .cols{grid-template-columns:1fr;grid-template-rows:auto 1fr}
+  .rail{display:flex;gap:4px;padding:6px;overflow:auto;flex-direction:row}
+  .rg{width:auto;flex:none}.rg.sub,.rsep{display:none}
+  .detail{display:none;position:fixed;inset:0;z-index:30;border-radius:0}
+  .detail.open{display:flex}
+  .back{display:inline-flex}
+  .cfg{grid-template-columns:1fr}
+}
 </style>
 </head>
 <body>
@@ -106,63 +221,110 @@ th{color:var(--mute);font-weight:500}
 
 <div id="app">
   <header class="top">
-    <div class="brand">訂單訊息</div>
-    <div class="seg" id="tabs">
-      <button data-v="todo" class="on">待回覆</button>
-      <button data-v="all">全部</button>
+    <div class="brand">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v11H9l-5 4z"/><path d="M8 9h8M8 12.5h5"/></svg>
+      訂單訊息
+    </div>
+    <nav class="seg" id="nav">
+      <button data-v="desk" class="on">工作台</button>
+      <button data-v="refund">退款<span class="badge" id="navBadge" style="display:none"></span></button>
       <button data-v="cfg">範本與開關</button>
       <button data-v="log">紀錄</button>
-    </div>
+    </nav>
     <div class="sp"></div>
-    <span class="pill" id="liveChip">試跑</span>
-    <button class="btn" id="btnRefresh" title="重新整理">
+    <span class="mode" id="mode"><i></i><b>試跑</b></span>
+    <button class="btn" id="btnRefresh">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>
-      <span>重新整理</span>
+      重新整理
     </button>
     <span class="who" id="who"></span>
-    <button class="btn" id="btnOut">登出</button>
+    <button class="btn ghost" id="btnOut">登出</button>
   </header>
-  <main>
-    <section id="vList">
-      <div class="chips" id="chips"></div>
-      <div id="cards"></div>
-      <div class="pager" id="pager" style="display:none">
-        <button class="btn" id="pgPrev">上一頁</button><span id="pgNow" class="who"></span><button class="btn" id="pgNext">下一頁</button>
-      </div>
-    </section>
-    <section id="vCfg" style="display:none">
-      <div class="box">
-        <div class="row">
-          <label class="sw"><input type="checkbox" id="cfgLive"> 自動發送</label>
-          <span class="hint">關閉時只記錄，不送出</span>
-          <div class="sp"></div>
-          <span id="cfgMsg" class="who"></span>
-          <button class="btn pri" id="cfgSave">儲存</button>
+
+  <!-- 工作台 -->
+  <section class="view desk" id="vDesk">
+    <div class="stats" id="stats">
+      <button class="stat" data-m=""><b id="sAll">0</b><span>待處理</span></button>
+      <button class="stat" data-m="reply"><b id="sReply">0</b><span><i style="background:var(--blue)"></i>有範本可回</span></button>
+      <button class="stat" data-m="human"><b id="sHuman">0</b><span><i style="background:var(--warn)"></i>要人處理</span></button>
+      <button class="stat" data-m="skip"><b id="sSkip">0</b><span><i style="background:var(--faint)"></i>不用回</span></button>
+      <div class="scan" id="scan"></div>
+    </div>
+    <div class="cols">
+      <aside class="pane rail" id="rail"></aside>
+      <div class="pane">
+        <div class="lhead">
+          <label class="search">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>
+            <input id="q" type="search" placeholder="找訂單編號或內容" autocomplete="off">
+          </label>
+          <div class="seg sm" id="scope"><button data-s="todo" class="on">待處理</button><button data-s="all">全部</button></div>
         </div>
-        <div id="cfgRows"></div>
+        <div class="rows" id="rows"></div>
+        <div class="lfoot" id="lfoot"><button class="btn" id="pgPrev">上一頁</button><span id="pgNow" class="who"></span><button class="btn" id="pgNext">下一頁</button></div>
       </div>
-    </section>
-    <section id="vLog" style="display:none">
-      <div class="box">
-        <div class="row">
-          <span id="scanInfo" class="who"></span>
-          <div class="sp"></div>
-          <button class="btn" id="btnScan">立即掃描</button>
+      <div class="pane detail" id="detail"></div>
+    </div>
+  </section>
+
+  <!-- 退款 -->
+  <section class="view page" id="vRefund"><div class="wrap">
+    <div class="box">
+      <div class="rowx">
+        <div class="minis">
+          <div class="mini"><b id="rfWait">0</b><span>待退款</span></div>
+          <div class="mini"><b id="rfNotice">0</b><span>已退款、待通知</span></div>
+          <div class="mini"><b id="rfDone">0</b><span>已通知</span></div>
+        </div>
+        <div class="sp"></div>
+        <span class="who" id="rfMsg"></span>
+        <a class="btn pri" id="rfOpen" target="_blank" rel="noopener" style="display:none">開啟報表</a>
+      </div>
+    </div>
+    <div class="box" style="padding:4px 8px 8px;overflow:auto"><table><thead><tr><th>登記時間</th><th>訂單</th><th>退貨品項</th><th>方式</th><th>匯款資料</th><th>金額</th><th>退款</th><th>通知</th></tr></thead><tbody id="rfBody"></tbody></table></div>
+  </div></section>
+
+  <!-- 範本與開關 -->
+  <section class="view page" id="vCfg"><div class="wrap">
+    <div class="cfg">
+      <div>
+        <div class="box">
+          <h3>開關</h3>
+          <div class="swrow main"><span>自動發送</span><label class="sw"><input type="checkbox" id="cfgLive"><i></i></label></div>
+          <div class="swrow main"><span>自動登記到報表</span><label class="sw"><input type="checkbox" id="cfgRecord"><i></i></label></div>
+          <div class="grp">自動發送開啟時，哪些類型自動回</div>
+          <div id="cfgAuto"></div>
+        </div>
+        <div class="box">
+          <h3>退貨退款報表</h3>
+          <div class="field"><input id="cfgSheet" placeholder="貼上試算表網址" autocomplete="off"></div>
+          <div class="rowx" style="margin-top:9px"><button class="btn" id="cfgCheck">檢查連線</button><span class="who" id="cfgSheetMsg"></span></div>
         </div>
       </div>
-      <div class="box" style="overflow:auto"><table><thead><tr><th>時間</th><th>訂單</th><th>類型</th><th>處理</th><th>操作</th></tr></thead><tbody id="logBody"></tbody></table></div>
-    </section>
-  </main>
+      <div class="box">
+        <h3>回覆範本</h3>
+        <div id="cfgTpl"></div>
+        <div class="savebar"><span id="cfgMsg" class="who"></span><button class="btn pri" id="cfgSave">儲存</button></div>
+      </div>
+    </div>
+  </div></section>
+
+  <!-- 紀錄 -->
+  <section class="view page" id="vLog"><div class="wrap">
+    <div class="box"><div class="rowx"><div class="seg sm" id="logF"></div><div class="sp"></div><span id="scanInfo" class="who"></span><button class="btn" id="btnScan">立即掃描</button></div></div>
+    <div class="box" style="padding:4px 8px 8px;overflow:auto"><table><thead><tr><th>時間</th><th>訂單</th><th>類型</th><th>處理</th><th>報表</th><th>操作</th></tr></thead><tbody id="logBody"></tbody></table></div>
+  </div></section>
 </div>
+<div id="toast"></div>
 
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
 <script>
 /* 登入：共用 vvdouble-shopline 帳號名單。Firebase 的 apiKey 設計上是公開的，把關在後端。 */
 var VVAuth = (function(){
-  var TOOL = 'ordermsg';
   var FN = 'https://asia-east1-vvdouble-shopline.cloudfunctions.net/ordermsg';
   var CFG = { apiKey: 'AIzaSyCFko3GsOnQA2WTJSf4KtHKb-hbn650vps', authDomain: 'vvdouble-shopline.firebaseapp.com', projectId: 'vvdouble-shopline', appId: '1:850773404357:web:741da68635e4f815d79eac' };
+  var READS = { me: 1, list: 1, config: 1, log: 1, detail: 1, refunds: 1 };
   if (!firebase.apps.length) firebase.initializeApp(CFG);
   var auth = firebase.auth();
   var me = null, waiters = [], fired = false;
@@ -176,7 +338,7 @@ var VVAuth = (function(){
     var opt = { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tk }, body: JSON.stringify(Object.assign({ action: action }, payload || {})) };
     var r;
     try { r = await fetch(FN, opt); }
-    catch (e0) { if (action !== 'me' && action !== 'list' && action !== 'config' && action !== 'log' && action !== 'thread') throw e0; await new Promise(function(ok){ setTimeout(ok, 1500); }); r = await fetch(FN, opt); } // 只有讀取類的動作會自動重試一次
+    catch (e0) { if (!READS[action]) throw e0; await new Promise(function(ok){ setTimeout(ok, 1500); }); r = await fetch(FN, opt); } // 只有讀取類的動作會自動重試一次
     var j = await r.json().catch(function(){ return {}; });
     if (!r.ok) { var e = new Error(j.error || ('HTTP ' + r.status)); e.status = r.status; e.detail = j.detail || ''; throw e; }
     return j;
@@ -186,8 +348,8 @@ var VVAuth = (function(){
     try {
       var j = await post('me');
       if (fired) { location.reload(); return; }
-      me = j.user; el('vvGate').classList.add('off'); el('app').style.display = 'block';
-      if (!fired) { fired = true; waiters.forEach(function(f){ try { f(me); } catch (e) { console.error(e); } }); }
+      me = j.user; el('vvGate').classList.add('off'); el('app').style.display = 'flex';
+      fired = true; waiters.forEach(function(f){ try { f(me); } catch (e) { console.error(e); } });
     } catch (e) { showNo(u.email, e.status === 401 ? '這個帳號不在名單裡或已停用' : e.status === 403 ? '這個帳號沒有這個工具的權限' : ('連線失敗：' + e.message)); }
   });
   el('vvGateBtn').addEventListener('click', async function(){
@@ -214,165 +376,305 @@ var VVAuth = (function(){
 (function(){
   var ADMIN_ORDER = 'https://admin.shoplineapp.com/admin/vvdoubleservice206/orders/';
   var $ = function(id){ return document.getElementById(id); };
-  var S = { view: 'todo', page: 1, items: [], filter: '', total: 0, cfgLoaded: false, cats: {}, tpls: {}, me: null };
+  var S = { view: 'desk', scope: 'todo', page: 1, items: [], group: '', cat: '', fmode: '', q: '', sel: '', me: null, cats: {}, tpls: {}, short: {}, groups: [], cfg: null, autoKeys: [], hasSheet: false, cfgBuilt: false, logRows: [], logF: '' };
+  var G = { ship: 'ship', return: 'return', order: 'order', product: 'product', misc: 'misc' };
 
   function h(tag, cls, text){ var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
   function fmt(at){ if (!at) return ''; var d = new Date(at); if (isNaN(d)) return ''; return d.toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }); }
-  function statusPill(it){
-    if (it.act === 'sent') return ['已回覆', 'ok'];
-    if (it.act === 'failed') return ['送出失敗', 'bad'];
-    if (it.mode === 'skip') return ['不用回', ''];
-    if (it.mode === 'human') return [it.why ? '轉人工・' + it.why : '轉人工', 'warn'];
-    if (it.mode === 'reply') return it.auto ? ['自動回覆', 'ok'] : ['範本待送', 'blue'];
-    return ['', ''];
+  function toast(t, bad){ var e = $('toast'); e.textContent = t; e.className = 'on' + (bad ? ' bad' : ''); clearTimeout(toast.t); toast.t = setTimeout(function(){ e.className = ''; }, bad ? 4200 : 2200); }
+  function groupOf(cat){ for (var i = 0; i < S.groups.length; i++) if (S.groups[i].cats.indexOf(cat) >= 0) return S.groups[i].key; return 'misc'; }
+  function gcolor(g){ return 'var(--g-' + (G[g] || 'misc') + ')'; }
+  function gbg(g){ return 'var(--g-' + (G[g] || 'misc') + '-bg)'; }
+  function isDone(it){ return it.act === 'sent' || it.act === 'handled'; }
+  function statusOf(it){
+    if (!it.fromCustomer) return ['店家已回', 'var(--faint)'];
+    if (it.act === 'sent') return ['已回覆', 'var(--ok)'];
+    if (it.act === 'handled') return ['已處理', 'var(--ok)'];
+    if (it.mode === 'skip') return ['不用回', 'var(--faint)'];
+    if (it.mode === 'human') return ['要人處理', 'var(--warn)'];
+    return [it.auto ? '自動回覆' : '有範本可回', it.auto ? 'var(--ok)' : 'var(--blue)'];
   }
+  function setMode(live){ var m = $('mode'); m.className = 'mode' + (live ? ' live' : ''); m.lastChild.textContent = live ? '自動發送中' : '試跑'; }
 
-  function renderChips(list){
-    var box = $('chips'); box.textContent = '';
-    if (S.view !== 'todo') return;
-    var counts = {}, order = [];
-    list.forEach(function(it){ if (!counts[it.cat]) { counts[it.cat] = { n: 0, label: it.label }; order.push(it.cat); } counts[it.cat].n++; });
-    var all = h('button', S.filter ? '' : 'on'); all.appendChild(document.createTextNode('全部 ')); all.appendChild(h('b', '', String(list.length)));
-    all.addEventListener('click', function(){ S.filter = ''; render(); }); box.appendChild(all);
-    order.sort(function(a, b){ return counts[b].n - counts[a].n; }).forEach(function(k){
-      var b = h('button', S.filter === k ? 'on' : ''); b.appendChild(document.createTextNode(counts[k].label + ' ')); b.appendChild(h('b', '', String(counts[k].n)));
-      b.addEventListener('click', function(){ S.filter = S.filter === k ? '' : k; render(); }); box.appendChild(b);
+  /* ---------- 工作台 ---------- */
+  function pool(){ return S.scope === 'todo' ? S.items.filter(function(it){ return it.fromCustomer && !isDone(it); }) : S.items; }
+  function visible(){
+    var q = S.q.trim().toLowerCase();
+    return pool().filter(function(it){
+      if (S.fmode && it.mode !== S.fmode) return false;
+      if (S.cat && it.cat !== S.cat) return false;
+      if (S.group && groupOf(it.cat) !== S.group) return false;
+      if (q && (it.orderNumber + ' ' + it.text + ' ' + it.label).toLowerCase().indexOf(q) < 0) return false;
+      return true;
     });
   }
-
-  function card(it){
-    var c = h('div', 'card');
-    var hd = h('div', 'hd');
-    var no = h('a', 'no', it.orderNumber || it.orderId); no.href = ADMIN_ORDER + encodeURIComponent(it.orderId); no.target = '_blank'; no.rel = 'noopener';
-    hd.appendChild(no); hd.appendChild(h('span', 'tm', fmt(it.at)));
-    if (it.fromCustomer) {
-      hd.appendChild(h('span', 'pill ink', it.label || '其他'));
-      var sp = statusPill(it); if (sp[0]) hd.appendChild(h('span', 'pill ' + sp[1], sp[0]));
-    } else hd.appendChild(h('span', 'pill', '店家最後回覆'));
-    c.appendChild(hd);
-    c.appendChild(h('div', 'tx', it.type === 'image' && !it.text ? '（圖片）' : it.text));
-    var ft = h('div', 'ft');
-    if (it.fromCustomer && it.reply) {
-      var rp = h('div', 'rp'); rp.appendChild(h('div', 'lb', '回覆範本')); rp.appendChild(h('div', 'rt', it.reply)); c.appendChild(rp);
-      if (S.me && S.me.admin && it.act !== 'sent') {
-        var b = h('button', 'btn pri', '送出'); var m = h('span', 'msg'); var armed = false, timer = null;
-        b.addEventListener('click', async function(){
-          if (!armed) { armed = true; b.textContent = '確定送出'; b.className = 'btn warn'; timer = setTimeout(function(){ armed = false; b.textContent = '送出'; b.className = 'btn pri'; }, 4000); return; }
-          clearTimeout(timer); b.disabled = true; m.textContent = '送出中'; m.className = 'msg';
-          try { await VVAuth.call('send', { orderId: it.orderId, orderNumber: it.orderNumber, cat: it.cat, msgId: it.msgId, text: it.reply }); it.act = 'sent'; b.style.display = 'none'; m.textContent = '已送出'; }
-          catch (e) { b.disabled = false; armed = false; b.textContent = '送出'; b.className = 'btn pri'; m.textContent = e.message + (e.detail ? '　' + e.detail : ''); m.className = 'msg err'; }
-        });
-        ft.appendChild(b); ft.appendChild(m);
-      }
-    }
-    var tl = h('button', 'link', '看對話'); var th = h('div', 'thr'); var loaded = false;
-    tl.addEventListener('click', async function(){
-      if (th.style.display === 'block') { th.style.display = 'none'; return; }
-      th.style.display = 'block'; if (loaded) return; th.textContent = '讀取中';
-      try {
-        var j = await VVAuth.call('thread', { id: it.id }); th.textContent = ''; loaded = true;
-        j.items.slice().reverse().forEach(function(x){ var d = h('div', 'm' + (x.note ? ' note' : x.byMerchant ? ' me' : '')); d.appendChild(h('i', '', (x.note ? '內部備註・' : x.byMerchant ? '店家・' : '客人・') + fmt(x.at))); d.appendChild(document.createTextNode(x.type === 'image' && !x.text ? '（圖片）' : x.text)); th.appendChild(d); });
-        if (!j.items.length) th.textContent = '沒有訊息';
-      } catch (e) { th.textContent = e.message; }
-    });
-    ft.appendChild(h('div', 'sp')); ft.appendChild(tl); c.appendChild(ft); c.appendChild(th);
-    return c;
+  function renderStats(){
+    var p = S.items.filter(function(it){ return it.fromCustomer && !isDone(it); });
+    $('sAll').textContent = p.length;
+    $('sReply').textContent = p.filter(function(it){ return it.mode === 'reply'; }).length;
+    $('sHuman').textContent = p.filter(function(it){ return it.mode === 'human'; }).length;
+    $('sSkip').textContent = p.filter(function(it){ return it.mode === 'skip'; }).length;
+    [].forEach.call($('stats').querySelectorAll('.stat'), function(b){ b.classList.toggle('on', S.scope === 'todo' && b.dataset.m === S.fmode && !!S.fmode); });
   }
-
-  function render(){
-    var todo = S.view === 'todo';
-    var list = todo ? S.items.filter(function(it){ return it.fromCustomer && it.act !== 'sent'; }) : S.items;
-    renderChips(list);
-    var show = todo && S.filter ? list.filter(function(it){ return it.cat === S.filter; }) : list;
-    var box = $('cards'); box.textContent = '';
-    if (!show.length) box.appendChild(h('div', 'empty', todo ? '目前沒有待回覆的訊息' : '沒有資料'));
-    show.forEach(function(it){ box.appendChild(card(it)); });
-    $('pager').style.display = todo ? 'none' : 'flex';
-    $('pgNow').textContent = '第 ' + S.page + ' 頁';
-    $('pgPrev').disabled = S.page <= 1;
-  }
-
-  async function loadList(){
-    var box = $('cards'); box.textContent = ''; box.appendChild(h('div', 'empty', '讀取中'));
-    try {
-      var j = await VVAuth.call('list', { page: S.view === 'todo' ? 1 : S.page });
-      S.items = j.items || []; S.total = j.total || 0;
-      $('liveChip').textContent = j.live ? '自動發送中' : '試跑'; $('liveChip').className = 'pill ' + (j.live ? 'ok' : '');
-      render();
-    } catch (e) { box.textContent = ''; box.appendChild(h('div', 'empty err', e.message)); }
-  }
-
-  /* 範本與開關：欄位只建立一次，之後不重畫，輸入時不會掉字 */
-  async function loadCfg(){
-    if (S.cfgLoaded) return;
-    try {
-      var j = await VVAuth.call('config'); S.cats = j.cats || {}; S.tpls = j.templates || {};
-      var cfg = j.config || {}; $('cfgLive').checked = !!cfg.live;
-      var rows = $('cfgRows'); rows.textContent = '';
-      Object.keys(S.cats).forEach(function(k){
-        var c = S.cats[k]; if (c.mode !== 'reply') return;
-        var tp = h('div', 'tp'); var r = h('div', 'row');
-        r.appendChild(h('span', 'nm', c.label)); r.appendChild(h('span', 'hint', S.tpls[c.tpl] || ''));
-        r.appendChild(h('div', 'sp'));
-        var lb = h('label', 'sw'); var cb = h('input'); cb.type = 'checkbox'; cb.checked = !!(cfg.auto || {})[k]; cb.dataset.auto = k; lb.appendChild(cb); lb.appendChild(document.createTextNode(' 自動回'));
-        r.appendChild(lb); tp.appendChild(r);
-        var ta = h('textarea'); ta.dataset.tpl = c.tpl; ta.value = (cfg.templates || {})[c.tpl] || ''; ta.placeholder = '還沒設定範本，這類會先轉人工'; tp.appendChild(ta);
-        rows.appendChild(tp);
+  function renderRail(){
+    var box = $('rail'); box.textContent = '';
+    var list = pool().filter(function(it){ return it.fromCustomer && (!S.fmode || it.mode === S.fmode); });
+    function add(label, n, on, color, sub, fn){ var b = h('button', 'rg' + (sub ? ' sub' : '') + (on ? ' on' : '')); if (color) { var i = h('i'); i.style.background = color; b.appendChild(i); } b.appendChild(h('span', '', label)); b.appendChild(h('em', '', String(n))); b.addEventListener('click', fn); box.appendChild(b); }
+    add('全部', list.length, !S.group && !S.cat, '', false, function(){ S.group = ''; S.cat = ''; renderDesk(); });
+    box.appendChild(h('div', 'rsep'));
+    S.groups.forEach(function(g){
+      var inG = list.filter(function(it){ return groupOf(it.cat) === g.key; });
+      if (!inG.length) return;
+      add(g.label, inG.length, S.group === g.key && !S.cat, gcolor(g.key), false, function(){ S.group = g.key; S.cat = ''; renderDesk(); });
+      g.cats.forEach(function(c){
+        var n = inG.filter(function(it){ return it.cat === c; }).length; if (!n) return;
+        add((S.cats[c] || {}).label || c, n, S.cat === c, '', true, function(){ S.group = g.key; S.cat = c; renderDesk(); });
       });
-      var adminOnly = !(S.me && S.me.admin);
-      [].forEach.call(document.querySelectorAll('#vCfg input,#vCfg textarea,#cfgSave'), function(x){ x.disabled = adminOnly; });
-      S.cfgLoaded = true;
-    } catch (e) { $('cfgMsg').textContent = e.message; $('cfgMsg').className = 'who err'; }
+    });
+  }
+  function renderRows(){
+    var box = $('rows'); box.textContent = '';
+    var list = visible();
+    if (!list.length) { box.appendChild(h('div', 'empty', S.q ? '找不到符合的訊息' : S.scope === 'todo' ? '目前沒有待處理的訊息' : '沒有資料')); }
+    list.forEach(function(it){
+      var g = groupOf(it.cat);
+      var r = h('button', 'row' + (S.sel === it.id ? ' sel' : '')); r.dataset.id = it.id;
+      var bar = h('i', 'bar'); bar.style.background = it.fromCustomer ? gcolor(g) : 'var(--line)'; r.appendChild(bar);
+      var r1 = h('div', 'r1');
+      var tag = h('span', 'tag', it.fromCustomer ? (it.label || '其他') : '店家最後回覆'); tag.style.color = it.fromCustomer ? gcolor(g) : 'var(--mute)'; tag.style.background = it.fromCustomer ? gbg(g) : 'var(--soft)';
+      r1.appendChild(tag); r1.appendChild(h('span', 'tm', fmt(it.at))); r.appendChild(r1);
+      r.appendChild(h('div', 'r2', it.type === 'image' && !it.text ? '（圖片）' : it.text));
+      var r3 = h('div', 'r3'); r3.appendChild(h('span', 'no', it.orderNumber));
+      if (it.rec === 'added' || it.rec === 'updated' || it.rec === 'exists') r3.appendChild(h('span', '', '已登記'));
+      var s = statusOf(it); var st = h('span', 'st'); var dot = h('i'); dot.style.background = s[1]; st.appendChild(dot); st.appendChild(document.createTextNode(s[0])); r3.appendChild(st);
+      r.appendChild(r3);
+      r.addEventListener('click', function(){ select(it.id); });
+      box.appendChild(r);
+    });
+    $('lfoot').style.display = S.scope === 'all' ? 'flex' : 'none';
+    $('pgNow').textContent = '第 ' + S.page + ' 頁'; $('pgPrev').disabled = S.page <= 1;
+  }
+  function renderDesk(){ renderStats(); renderRail(); renderRows(); }
+
+  function emptyDetail(){
+    var d = $('detail'); d.textContent = ''; d.classList.remove('open');
+    var e = h('div', 'dempty');
+    e.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v11H9l-5 4z"/><path d="M8 9h8M8 12.5h5"/></svg>';
+    e.appendChild(h('div', '', '選一則訊息來處理')); d.appendChild(e);
+  }
+  async function select(id){
+    var it = S.items.filter(function(x){ return x.id === id; })[0]; if (!it) return;
+    S.sel = id;
+    [].forEach.call($('rows').children, function(r){ r.classList.toggle('sel', r.dataset && r.dataset.id === id); });
+    var g = groupOf(it.cat);
+    var d = $('detail'); d.textContent = ''; d.classList.add('open');
+    // 標題
+    var hd = h('div', 'dhead');
+    var back = h('button', 'btn ghost back', '返回'); back.addEventListener('click', function(){ d.classList.remove('open'); }); hd.appendChild(back);
+    var tt = h('div'); tt.appendChild(h('div', 'dno', it.orderNumber || it.orderId));
+    var sub = h('div', 'dsub');
+    if (it.fromCustomer) { var tag = h('span', 'tag', it.label || '其他'); tag.style.color = gcolor(g); tag.style.background = gbg(g); sub.appendChild(tag); }
+    var s = statusOf(it); sub.appendChild(h('span', '', s[0] + (it.why ? '・' + it.why : '')));
+    tt.appendChild(sub); hd.appendChild(tt); hd.appendChild(h('div', 'sp'));
+    var adm = h('a', 'btn', 'Shopline 後台'); adm.href = ADMIN_ORDER + encodeURIComponent(it.orderId); adm.target = '_blank'; adm.rel = 'noopener'; hd.appendChild(adm);
+    d.appendChild(hd);
+    // 內容
+    var od = h('div', 'dorder'); var ob = h('div', 'obox'); ob.appendChild(h('div', 'who', '讀取訂單中')); od.appendChild(ob); d.appendChild(od);
+    var sc = h('div', 'dscroll'); var th = h('div', 'thread'); sc.appendChild(th); d.appendChild(sc);
+    // 回覆區（只建一次，打字時不重畫）
+    var cp = h('div', 'composer');
+    var bar = h('div', 'tplbar'); var ta = h('textarea'); ta.placeholder = '輸入回覆內容'; ta.value = it.reply || '';
+    Object.keys(S.tpls).forEach(function(k){
+      var text = ((S.cfg || {}).templates || {})[k]; if (!text) return;
+      var c = h('button', 'chip', S.short[k] || k);
+      c.addEventListener('click', function(){ ta.value = text; [].forEach.call(bar.children, function(x){ x.classList.remove('on'); }); c.classList.add('on'); ta.focus(); });
+      bar.appendChild(c);
+    });
+    if (bar.children.length) cp.appendChild(bar);
+    cp.appendChild(ta);
+    var cb = h('div', 'cbar'); var m = h('span', 'msg');
+    var send = h('button', 'btn pri', '送出回覆'); var armed = false, timer = null;
+    function disarm(){ armed = false; send.textContent = '送出回覆'; send.className = 'btn pri'; }
+    send.addEventListener('click', async function(){
+      var text = ta.value.trim();
+      if (!text) { toast('回覆內容是空的', true); return; }
+      if (/\{[^{}]+\}/.test(text)) { toast('範本裡還有沒填的欄位', true); return; }
+      if (!armed) { armed = true; send.textContent = '確定送給客人'; send.className = 'btn warn'; timer = setTimeout(disarm, 4000); return; }
+      clearTimeout(timer); send.disabled = true; m.textContent = '送出中';
+      try { await VVAuth.call('send', { orderId: it.orderId, orderNumber: it.orderNumber, cat: it.cat, msgId: it.fromCustomer ? it.msgId : '', text: text }); it.act = 'sent'; m.textContent = ''; toast('已送出回覆'); S.sel = ''; renderDesk(); emptyDetail(); }
+      catch (e) { send.disabled = false; disarm(); m.textContent = ''; toast(e.message + (e.detail ? '　' + e.detail : ''), true); }
+    });
+    cb.appendChild(send);
+    if (it.fromCustomer && (it.cat === 'return_form' || it.cat === 'refund_info')) {
+      var already = it.rec === 'added' || it.rec === 'updated' || it.rec === 'exists';
+      var rb = h('button', 'btn', already ? '已登記到報表' : '登記到報表'); rb.disabled = already || !S.hasSheet;
+      rb.addEventListener('click', async function(){
+        rb.disabled = true; m.textContent = '登記中';
+        try { var j = await VVAuth.call('record', { id: it.id, orderId: it.orderId, orderNumber: it.orderNumber }); it.rec = j.result; rb.textContent = '已登記到報表'; m.textContent = ''; toast(j.result === 'exists' ? '報表上已經有這筆' : '已登記到報表'); renderRows(); }
+        catch (e) { rb.disabled = false; m.textContent = ''; toast(e.message, true); }
+      });
+      cb.appendChild(rb);
+    }
+    if (it.fromCustomer && !isDone(it)) {
+      var hb = h('button', 'btn', '標成已處理');
+      hb.addEventListener('click', async function(){
+        hb.disabled = true;
+        try { await VVAuth.call('handled', { id: it.id, msgId: it.msgId, cat: it.cat, orderNumber: it.orderNumber }); it.act = 'handled'; toast('已標成已處理'); S.sel = ''; renderDesk(); emptyDetail(); }
+        catch (e) { hb.disabled = false; toast(e.message, true); }
+      });
+      cb.appendChild(hb);
+    }
+    cb.appendChild(m); cp.appendChild(cb); d.appendChild(cp);
+
+    try {
+      var j = await VVAuth.call('detail', { id: it.id, orderId: it.orderId });
+      if (S.sel !== id) return;
+      ob.textContent = '';
+      var o = j.order;
+      if (!o) ob.appendChild(h('div', 'who', '讀不到這張訂單'));
+      else {
+        var kv = h('div', 'kv');
+        [['訂單', o.status], ['物流', o.delivery + (o.deliveryName ? '・' + o.deliveryName : '')], ['付款', o.payment], ['金額', o.total], ['下單', fmt(o.createdAt)]].forEach(function(p){ if (!p[1]) return; var x = h('span', '', p[0]); x.appendChild(h('b', '', p[1])); kv.appendChild(x); });
+        if (o.ship) kv.appendChild(h('span', 'pill ' + (o.ship === '預購' ? 'warn' : 'ok'), o.ship + (o.shipDate ? '・預計 ' + o.shipDate + ' 出貨' : '')));
+        ob.appendChild(kv);
+        var its = h('div', 'items');
+        (o.items || []).forEach(function(x){ var r = h('div', 'item'); r.appendChild(h('span', 'nm', x.name)); r.appendChild(h('span', 'q', '×' + x.qty)); r.appendChild(h('span', 'pill ' + (x.pre ? 'warn' : ''), x.pre ? '預購' + (x.date ? ' ' + x.date : '') : '現貨')); its.appendChild(r); });
+        ob.appendChild(its);
+      }
+      (j.thread || []).slice().reverse().forEach(function(x){
+        var b = h('div', 'm' + (x.note ? ' note' : x.byMerchant ? ' me' : ''));
+        b.appendChild(h('small', '', (x.note ? '內部備註　' : x.byMerchant ? '店家　' : '客人　') + fmt(x.at)));
+        b.appendChild(document.createTextNode(x.type === 'image' && !x.text ? '（圖片）' : x.text)); th.appendChild(b);
+      });
+      if (!(j.thread || []).length) th.appendChild(h('div', 'who', '沒有訊息'));
+      sc.scrollTop = sc.scrollHeight;
+    } catch (e) { if (S.sel === id) { ob.textContent = ''; ob.appendChild(h('div', 'who err', e.message)); } }
+  }
+
+  async function loadList(keep){
+    if (!keep) { $('rows').textContent = ''; $('rows').appendChild(h('div', 'empty', '讀取中')); }
+    try {
+      var j = await VVAuth.call('list', { page: S.scope === 'todo' ? 1 : S.page });
+      S.items = j.items || []; S.hasSheet = !!j.hasSheet; setMode(j.live);
+      $('scan').textContent = ''; if (j.lastScanAt) { $('scan').appendChild(h('div', '', '上次自動掃描')); $('scan').appendChild(h('div', '', fmt(j.lastScanAt))); }
+      var nb = $('navBadge'); if (j.pendingNotice > 0) { nb.textContent = j.pendingNotice; nb.style.display = ''; } else nb.style.display = 'none';
+      if (S.sel && !S.items.some(function(x){ return x.id === S.sel; })) { S.sel = ''; emptyDetail(); }
+      renderDesk();
+    } catch (e) { $('rows').textContent = ''; $('rows').appendChild(h('div', 'empty err', e.message)); }
+  }
+
+  /* ---------- 退款 ---------- */
+  async function loadRefunds(){
+    var tb = $('rfBody'); tb.textContent = ''; $('rfMsg').textContent = '讀取中';
+    try {
+      var j = await VVAuth.call('refunds'); $('rfMsg').textContent = '';
+      if (!j.hasSheet) { $('rfMsg').textContent = '還沒設定退貨退款報表'; $('rfOpen').style.display = 'none'; return; }
+      $('rfOpen').href = j.url; $('rfOpen').style.display = '';
+      var rows = j.rows || [];
+      $('rfWait').textContent = rows.filter(function(r){ return !r.refunded; }).length;
+      $('rfNotice').textContent = rows.filter(function(r){ return r.refunded && !r.notified; }).length;
+      $('rfDone').textContent = rows.filter(function(r){ return r.refunded && r.notified; }).length;
+      if (!rows.length) { var tr0 = h('tr'); var td0 = h('td', 'empty', '報表上還沒有資料'); td0.colSpan = 8; tr0.appendChild(td0); tb.appendChild(tr0); }
+      rows.forEach(function(r){
+        var tr = h('tr');
+        tr.appendChild(h('td', 'nw', r.at)); tr.appendChild(h('td', 'nw', r.orderNumber)); tr.appendChild(h('td', '', r.items)); tr.appendChild(h('td', 'nw', r.method));
+        tr.appendChild(h('td', 'nw', r.hasBank ? '有' : '')); tr.appendChild(h('td', 'nw', r.amount ? '$' + r.amount : ''));
+        var a = h('td', 'nw'); a.appendChild(h('span', 'pill ' + (r.refunded ? 'ok' : ''), r.refunded ? '已退款' + (r.refundDate ? ' ' + r.refundDate : '') : '待退款')); tr.appendChild(a);
+        var b = h('td'); if (r.refunded) b.appendChild(h('span', 'pill ' + (r.notified ? 'ok' : 'warn'), r.notified ? '已通知' : '待通知' + (r.noticeWhy ? '・' + r.noticeWhy : ''))); tr.appendChild(b);
+        tb.appendChild(tr);
+      });
+    } catch (e) { $('rfMsg').textContent = e.message; $('rfMsg').className = 'who err'; }
+  }
+
+  /* ---------- 範本與開關：欄位只建立一次，之後不重畫，輸入時不會掉字 ---------- */
+  function buildCfg(){
+    if (S.cfgBuilt || !S.cfg) return;
+    var cfg = S.cfg, isAdmin = !!(S.me && S.me.admin);
+    $('cfgLive').checked = !!cfg.live; $('cfgRecord').checked = !!cfg.record; $('cfgSheet').value = S.sheetUrl || '';
+    var ab = $('cfgAuto'); ab.textContent = '';
+    S.autoKeys.forEach(function(k){
+      var r = h('div', 'swrow'); r.appendChild(h('span', '', k === 'refund_notice' ? '退款完成通知（助理勾選後）' : (S.cats[k] || {}).label || k));
+      var lb = h('label', 'sw'); var cb = h('input'); cb.type = 'checkbox'; cb.checked = !!(cfg.auto || {})[k]; cb.dataset.auto = k; lb.appendChild(cb); lb.appendChild(h('i')); r.appendChild(lb); ab.appendChild(r);
+    });
+    var tb = $('cfgTpl'); tb.textContent = '';
+    Object.keys(S.tpls).forEach(function(k){
+      var label = String(S.tpls[k]); var name = label.split(/　?可用/)[0]; var vars = label.match(/\{[^{}]+\}/g) || [];
+      var tp = h('div', 'tp'); var th = h('div', 'th'); th.appendChild(h('b', '', name));
+      var ta = h('textarea'); ta.dataset.tpl = k; ta.value = (cfg.templates || {})[k] || ''; ta.placeholder = '還沒設定，這類會先轉人工';
+      var cnt = h('span', 'cnt', ta.value.length + ' 字');
+      vars.forEach(function(v){ var c = h('button', 'chip', v); c.type = 'button'; c.disabled = !isAdmin; c.addEventListener('click', function(){ var s = ta.selectionStart, e = ta.selectionEnd; ta.value = ta.value.slice(0, s) + v + ta.value.slice(e); ta.focus(); ta.selectionStart = ta.selectionEnd = s + v.length; cnt.textContent = ta.value.length + ' 字'; }); th.appendChild(c); });
+      th.appendChild(cnt); ta.addEventListener('input', function(){ cnt.textContent = ta.value.length + ' 字'; });
+      tp.appendChild(th); tp.appendChild(ta); tb.appendChild(tp);
+    });
+    [].forEach.call(document.querySelectorAll('#vCfg input,#vCfg textarea,#cfgSave,#cfgCheck'), function(x){ x.disabled = !isAdmin; });
+    S.cfgBuilt = true;
   }
   async function saveCfg(){
-    var cfg = { live: $('cfgLive').checked, auto: {}, templates: {} };
-    [].forEach.call(document.querySelectorAll('#cfgRows input[data-auto]'), function(x){ cfg.auto[x.dataset.auto] = x.checked; });
-    [].forEach.call(document.querySelectorAll('#cfgRows textarea[data-tpl]'), function(x){ cfg.templates[x.dataset.tpl] = x.value; });
-    $('cfgSave').disabled = true; $('cfgMsg').textContent = '儲存中'; $('cfgMsg').className = 'who';
-    try { var j = await VVAuth.call('saveConfig', { config: cfg }); $('cfgMsg').textContent = '已儲存'; $('liveChip').textContent = j.config.live ? '自動發送中' : '試跑'; $('liveChip').className = 'pill ' + (j.config.live ? 'ok' : ''); }
-    catch (e) { $('cfgMsg').textContent = e.message; $('cfgMsg').className = 'who err'; }
+    var cfg = { live: $('cfgLive').checked, record: $('cfgRecord').checked, sheetId: $('cfgSheet').value.trim(), auto: {}, templates: {} };
+    [].forEach.call(document.querySelectorAll('#cfgAuto input[data-auto]'), function(x){ cfg.auto[x.dataset.auto] = x.checked; });
+    [].forEach.call(document.querySelectorAll('#cfgTpl textarea[data-tpl]'), function(x){ cfg.templates[x.dataset.tpl] = x.value; });
+    $('cfgSave').disabled = true; $('cfgMsg').textContent = '儲存中';
+    try { var j = await VVAuth.call('saveConfig', { config: cfg }); S.cfg = j.config; setMode(j.config.live); S.hasSheet = !!j.config.sheetId; $('cfgMsg').textContent = ''; toast('已儲存'); }
+    catch (e) { $('cfgMsg').textContent = ''; toast(e.message, true); }
     finally { $('cfgSave').disabled = false; }
   }
+  async function checkSheet(){
+    $('cfgSheetMsg').textContent = '檢查中'; $('cfgSheetMsg').className = 'who';
+    try { var j = await VVAuth.call('sheetCheck'); $('cfgSheetMsg').textContent = j.connected ? '已連線，報表上有 ' + j.rows + ' 筆' : '連不上：請把報表共用給 ' + j.email + '（編輯者）'; $('cfgSheetMsg').className = 'who' + (j.connected ? '' : ' err'); }
+    catch (e) { $('cfgSheetMsg').textContent = e.message; $('cfgSheetMsg').className = 'who err'; }
+  }
 
-  var ACT = { sent: '已送出', failed: '送出失敗', dry: '試跑（會回覆）', human: '轉人工', skip: '不用回', config: '改設定', 'config-live': '開啟自動發送' };
-  async function loadLog(){
+  /* ---------- 紀錄 ---------- */
+  var ACT = { sent: '已送出', failed: '送出失敗', dry: '試跑', human: '轉人工', skip: '不用回', handled: '標成已處理', recorded: '登記報表', config: '改設定', 'config-live': '開啟自動發送' };
+  var ACTC = { sent: 'ok', failed: 'bad', dry: 'blue', human: 'warn', recorded: 'ok', 'config-live': 'bad' };
+  function renderLog(){
+    var fb = $('logF'); fb.textContent = '';
+    [['', '全部'], ['sent', '已送出'], ['dry', '試跑'], ['human', '轉人工'], ['recorded', '登記報表'], ['failed', '失敗']].forEach(function(f){ var b = h('button', S.logF === f[0] ? 'on' : '', f[1]); b.addEventListener('click', function(){ S.logF = f[0]; renderLog(); }); fb.appendChild(b); });
     var tb = $('logBody'); tb.textContent = '';
+    var rows = S.logRows.filter(function(r){ return !S.logF || r.act === S.logF; });
+    if (!rows.length) { var tr0 = h('tr'); var td0 = h('td', 'empty', '沒有紀錄'); td0.colSpan = 6; tr0.appendChild(td0); tb.appendChild(tr0); }
+    rows.forEach(function(r){
+      var tr = h('tr'); tr.appendChild(h('td', 'nw', fmt(r.at))); tr.appendChild(h('td', 'nw', r.orderNumber || ''));
+      tr.appendChild(h('td', '', r.cat === 'refund_notice' ? '退款完成通知' : (S.cats[r.cat] || {}).label || r.cat || ''));
+      var a = h('td', 'nw'); a.appendChild(h('span', 'pill ' + (ACTC[r.act] || ''), (ACT[r.act] || r.act || '') + (r.act === 'failed' && r.status ? ' ' + r.status : ''))); tr.appendChild(a);
+      tr.appendChild(h('td', 'nw', r.rec === 'added' ? '新增' : r.rec === 'updated' ? '補上匯款資料' : r.rec === 'exists' ? '已有' : r.rec === 'failed' ? '失敗' : ''));
+      tr.appendChild(h('td', 'nw', r.by || '')); tb.appendChild(tr);
+    });
+  }
+  async function loadLog(){
     try {
-      var j = await VVAuth.call('log'); var m = j.meta || {}; var ls = m.lastScan || {};
-      $('scanInfo').textContent = m.lastScanAt ? ('上次掃描 ' + fmt(m.lastScanAt) + '　新訊息 ' + (ls.checked || 0) + '　送出 ' + (ls.sent || 0) + '　試跑 ' + (ls.dry || 0) + '　轉人工 ' + (ls.human || 0)) : '還沒掃描過';
-      (j.rows || []).forEach(function(r){
-        var tr = h('tr'); tr.appendChild(h('td', '', fmt(r.at))); tr.appendChild(h('td', '', r.orderNumber || '')); tr.appendChild(h('td', '', (S.cats[r.cat] || {}).label || r.cat || ''));
-        tr.appendChild(h('td', r.act === 'failed' ? 'err' : '', (ACT[r.act] || r.act || '') + (r.act === 'failed' && r.status ? '（' + r.status + '）' : ''))); tr.appendChild(h('td', '', r.by || '')); tb.appendChild(tr);
-      });
+      var j = await VVAuth.call('log'); S.logRows = j.rows || []; var m = j.meta || {}, ls = m.lastScan || {};
+      $('scanInfo').textContent = m.lastScanAt ? ('上次掃描 ' + fmt(m.lastScanAt) + '　新訊息 ' + (ls.checked || 0) + '　送出 ' + (ls.sent || 0) + '　登記 ' + (ls.recorded || 0)) : '還沒掃描過';
+      renderLog();
     } catch (e) { $('scanInfo').textContent = e.message; }
   }
 
+  /* ---------- 切換 ---------- */
+  var VIEWS = { desk: 'vDesk', refund: 'vRefund', cfg: 'vCfg', log: 'vLog' };
   function setView(v){
-    S.view = v; S.filter = '';
-    [].forEach.call($('tabs').children, function(b){ b.classList.toggle('on', b.dataset.v === v); });
-    $('vList').style.display = v === 'todo' || v === 'all' ? '' : 'none';
-    $('vCfg').style.display = v === 'cfg' ? '' : 'none';
-    $('vLog').style.display = v === 'log' ? '' : 'none';
-    if (v === 'todo' || v === 'all') loadList(); else if (v === 'cfg') loadCfg(); else loadLog();
+    S.view = v;
+    [].forEach.call($('nav').children, function(b){ b.classList.toggle('on', b.dataset.v === v); });
+    Object.keys(VIEWS).forEach(function(k){ $(VIEWS[k]).style.display = k === v ? (k === 'desk' ? 'flex' : 'block') : 'none'; });
+    if (v === 'desk') loadList(S.items.length > 0); else if (v === 'refund') loadRefunds(); else if (v === 'cfg') buildCfg(); else loadLog();
   }
-
-  $('tabs').addEventListener('click', function(e){ var b = e.target.closest('button'); if (b) setView(b.dataset.v); });
-  $('btnRefresh').addEventListener('click', function(){ if (S.view === 'cfg') return; if (S.view === 'log') loadLog(); else loadList(); });
+  $('nav').addEventListener('click', function(e){ var b = e.target.closest('button'); if (b) setView(b.dataset.v); });
+  $('btnRefresh').addEventListener('click', function(){ if (S.view === 'desk') loadList(); else if (S.view === 'refund') loadRefunds(); else if (S.view === 'log') loadLog(); });
   $('btnOut').addEventListener('click', function(){ VVAuth.signOut(); });
+  $('scope').addEventListener('click', function(e){ var b = e.target.closest('button'); if (!b) return; S.scope = b.dataset.s; S.page = 1; S.fmode = ''; S.group = ''; S.cat = ''; [].forEach.call($('scope').children, function(x){ x.classList.toggle('on', x === b); }); loadList(); });
+  $('stats').addEventListener('click', function(e){ var b = e.target.closest('.stat'); if (!b) return; if (S.scope !== 'todo') { S.scope = 'todo'; [].forEach.call($('scope').children, function(x){ x.classList.toggle('on', x.dataset.s === 'todo'); }); S.fmode = b.dataset.m; S.group = ''; S.cat = ''; loadList(); return; } S.fmode = S.fmode === b.dataset.m ? '' : b.dataset.m; S.group = ''; S.cat = ''; renderDesk(); });
+  $('q').addEventListener('input', function(){ S.q = $('q').value; renderRows(); });
   $('pgPrev').addEventListener('click', function(){ if (S.page > 1) { S.page--; loadList(); } });
   $('pgNext').addEventListener('click', function(){ S.page++; loadList(); });
   $('cfgSave').addEventListener('click', saveCfg);
-  $('btnScan').addEventListener('click', async function(){
-    var b = $('btnScan'); b.disabled = true; $('scanInfo').textContent = '掃描中';
-    try { await VVAuth.call('scan'); } catch (e) { $('scanInfo').textContent = e.message; }
-    b.disabled = false; loadLog();
-  });
+  $('cfgCheck').addEventListener('click', checkSheet);
+  $('btnScan').addEventListener('click', async function(){ var b = $('btnScan'); b.disabled = true; $('scanInfo').textContent = '掃描中'; try { await VVAuth.call('scan'); toast('掃描完成'); } catch (e) { toast(e.message, true); } b.disabled = false; loadLog(); });
 
   VVAuth.ready(async function(me){
     S.me = me; $('who').textContent = me.name || me.email || '';
     if (!me.admin) $('btnScan').style.display = 'none';
-    try { var j = await VVAuth.call('config'); S.cats = j.cats || {}; } catch (e) {}
-    setView('todo');
+    emptyDetail();
+    try { var j = await VVAuth.call('config'); S.cats = j.cats || {}; S.tpls = j.templates || {}; S.short = j.short || {}; S.groups = j.groups || []; S.cfg = j.config || {}; S.autoKeys = j.autoKeys || []; S.sheetUrl = j.sheetUrl || ''; } catch (e) { toast(e.message, true); }
+    setView('desk');
   });
 })();
 </script>
