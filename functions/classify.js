@@ -13,7 +13,8 @@ const CATS = {
   refund_status: { label: "退款進度", mode: "human" },
   cancel:        { label: "取消訂單", mode: "human" },
   modify:        { label: "併單改單", mode: "reply", tpl: "modify" },
-  ship_time:     { label: "出貨時間", mode: "reply", tpl: "ship_time" },
+  ship_time:     { label: "出貨時間・現貨", mode: "reply", tpl: "ship_time" },
+  ship_preorder: { label: "出貨時間・預購", mode: "reply", tpl: "ship_preorder" },
   ship_other:    { label: "出貨狀況", mode: "human" },
   product:       { label: "商品庫存", mode: "human" },
   other:         { label: "其他", mode: "human" },
@@ -24,7 +25,8 @@ const TEMPLATES = {
   return_form:  "退貨申請表（請客人提供品項、數量、原因、退款方式）",
   return_guide: "退貨寄回說明",
   modify:       "訂單無法修改",
-  ship_time:    "出貨時間",
+  ship_time:    "出貨時間（現貨訂單）",
+  ship_preorder: "出貨時間（含預購商品的訂單）可用 {預購品項} {預計出貨日}",
 };
 
 function norm(s) {
@@ -98,17 +100,49 @@ function classify(msg) {
   return { cat: "other" };
 }
 
+// 用訂單內容判斷「問出貨時間」要回哪一種
+//   訂單商品的預購數量 > 0 且預購提示寫「預購…預計 YYYY/MM/DD」→ 預購
+//   其餘（沒有預購數量，或提示寫現貨）→ 現貨
+//   已進入出貨流程、已取消、或預購卻讀不到日期 → 轉人工
+function resolveShip(order) {
+  const o = order || {};
+  if (!o.status || o.status === "cancelled" || o.status === "removed") return { cat: "ship_other", why: "訂單已取消或讀不到" };
+  const ds = (o.order_delivery || {}).status || "";
+  if (ds !== "pending") return { cat: "ship_other", why: "已進入出貨流程" };
+  const pre = []; let latest = "", latestKey = 0, unknown = false;
+  (o.subtotal_items || []).forEach((it) => {
+    if (!(Number(it.preorder_quantity) > 0)) return;
+    const note = norm(((it.preorder_note_translations || {})["zh-hant"]) || "");
+    if (/現貨/.test(note) && !/預購/.test(note)) return; // 開了預購功能但標示為現貨
+    if (!/預購/.test(note)) { unknown = true; return; }
+    const m = note.match(/(\d{4})\s*\/\s*(\d{1,2})\s*\/\s*(\d{1,2})/);
+    if (!m) { unknown = true; return; }
+    const key = Number(m[1]) * 10000 + Number(m[2]) * 100 + Number(m[3]);
+    if (key > latestKey) { latestKey = key; latest = `${m[1]}/${m[2]}/${m[3]}`; }
+    const name = norm(((it.title_translations || {})["zh-hant"]) || "");
+    if (name && pre.indexOf(name) < 0) pre.push(name);
+  });
+  if (unknown) return { cat: "ship_other", why: "預購商品讀不到出貨日" };
+  if (pre.length) return { cat: "ship_preorder", vars: { "預購品項": pre.join("\n"), "預計出貨日": latest } };
+  return { cat: "ship_time", vars: {} };
+}
+
+function fill(text, vars) {
+  return String(text || "").replace(/\{([^{}]+)\}/g, (m, k) => (vars && vars[k] != null ? String(vars[k]) : m));
+}
+
 // 依設定決定這一則要怎麼處理
 //   cfg = { live, auto:{cat:bool}, templates:{key:text} }
-function plan(cat, cfg) {
+function plan(cat, cfg, vars) {
   const c = CATS[cat] || CATS.other;
   const out = { cat, label: c.label, mode: c.mode, tpl: c.tpl || "", text: "", auto: false, why: "" };
   if (c.mode !== "reply") return out;
   const text = norm(((cfg || {}).templates || {})[c.tpl]);
   if (!text) { out.mode = "human"; out.why = "範本未設定"; return out; }
-  out.text = text;
+  out.text = fill(text, vars);
+  if (/\{[^{}]+\}/.test(out.text)) { out.mode = "human"; out.why = "範本有沒填到的欄位"; out.text = ""; return out; }
   out.auto = !!((cfg || {}).live && ((cfg || {}).auto || {})[cat]);
   return out;
 }
 
-module.exports = { CATS, TEMPLATES, classify, plan, maskDigits, norm };
+module.exports = { CATS, TEMPLATES, classify, plan, resolveShip, fill, maskDigits, norm };

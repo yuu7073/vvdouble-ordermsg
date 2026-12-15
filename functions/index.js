@@ -5,12 +5,12 @@ const { onRequest } = require("firebase-functions/v2/https");
 const { onSchedule } = require("firebase-functions/v2/scheduler");
 const { defineSecret } = require("firebase-functions/params");
 const admin = require("firebase-admin");
-const { CATS, TEMPLATES, classify, plan, maskDigits, norm } = require("./classify");
+const { CATS, TEMPLATES, classify, plan, resolveShip, maskDigits, norm } = require("./classify");
 
 const SHOPLINE_TOKEN = defineSecret("SHOPLINE_TOKEN"); // 與官網批次中心共用
 admin.initializeApp();
 
-const VERSION = "2026-12-16b";
+const VERSION = "2026-12-16c";
 const SL = "https://open.shopline.io/v1";
 const TOOL = "ordermsg";
 const MAX_AUTO_PER_SCAN = 20;
@@ -94,6 +94,14 @@ function trailingCustomer(thread) {
   }
   return { text: texts.join("\n"), hasImage };
 }
+// 問出貨時間的，讀訂單內容分成現貨／預購／轉人工
+async function shipOf(orderId) {
+  try {
+    const r = await slFetch(`/orders/${encodeURIComponent(orderId)}`);
+    if (r.status !== 200) return { cat: "ship_other", why: "訂單讀取失敗" };
+    return resolveShip(r.body);
+  } catch (e) { return { cat: "ship_other", why: "訂單讀取失敗" }; }
+}
 async function sendOrderMessage(orderId, text, extra) {
   const body = Object.assign({ text, is_private: false, trackable_type: "Order", trackable_id: orderId }, extra || {});
   const r = await slFetch(`/orders/${encodeURIComponent(orderId)}/messages`, { method: "POST", json: body });
@@ -125,7 +133,9 @@ async function runScan(by) {
     } catch (e) {
       const c = classify({ type: lm.type, text: lm.value }); cat = c.cat; bank = !!c.bank;
     }
-    const p = plan(cat, cfg);
+    let vars = null;
+    if (cat === "ship_time") { const sh = await shipOf(it.order_id || it.id); cat = sh.cat; vars = sh.vars || null; }
+    const p = plan(cat, cfg, vars);
     let act = p.mode === "skip" ? "skip" : p.mode === "human" ? "human" : "dry";
     let status = 0;
     if (p.mode === "reply" && p.auto && out.sent < MAX_AUTO_PER_SCAN) {
@@ -166,12 +176,17 @@ exports.ordermsg = onRequest(
           const page = Math.min(Math.max(parseInt(body.page, 10) || 1, 1), 200);
           const [data, cfg] = await Promise.all([listConversations(page), loadConfig()]);
           const state = await getStates((data.items || []).filter((it) => it.last_message && it.last_message.sender_type === "User").map((it) => it.id));
-          const items = (data.items || []).map((it) => {
+          const items = await Promise.all((data.items || []).map(async (it) => {
             const lm = it.last_message || {};
             const fromCustomer = lm.sender_type === "User";
             const st = state[it.id] && state[it.id].lastMsgId === lm.id ? state[it.id] : null;
             const c = fromCustomer ? (st ? { cat: st.cat, bank: st.bank } : classify({ type: lm.type, text: lm.value })) : { cat: "" };
-            const p = fromCustomer ? plan(c.cat, cfg) : null;
+            let vars = null, shipWhy = "";
+            if (fromCustomer && (c.cat === "ship_time" || c.cat === "ship_preorder") && !(st && st.act === "sent")) {
+              const sh = await shipOf(it.order_id || it.id); c.cat = sh.cat; vars = sh.vars || null; shipWhy = sh.why || "";
+            }
+            const p = fromCustomer ? plan(c.cat, cfg, vars) : null;
+            if (p && shipWhy && !p.why) p.why = shipWhy;
             return {
               id: it.id, orderId: it.order_id || it.id, orderNumber: it.order_number || "",
               at: lm.created_at || "", msgId: lm.id || "", fromCustomer, type: lm.type || "text",
@@ -179,7 +194,7 @@ exports.ordermsg = onRequest(
               cat: c.cat, label: p ? p.label : "", mode: p ? p.mode : "", why: p ? p.why : "", auto: p ? p.auto : false,
               reply: p && p.mode === "reply" ? p.text : "", act: st ? st.act : "",
             };
-          });
+          }));
           return res.json({ ok: true, items, page, total: (data.pagination || {}).total_count || 0, live: cfg.live });
         }
 
@@ -203,6 +218,15 @@ exports.ordermsg = onRequest(
           await addLog({ convId: orderId, orderNumber: String(body.orderNumber || ""), cat: String(body.cat || ""), act: r.ok ? "sent" : "failed", by: user.email, status: r.status });
           if (r.ok && body.msgId) await db().ref(`/ordermsg/state/${orderId}`).update({ lastMsgId: String(body.msgId), act: "sent", at: Date.now() });
           return res.status(r.ok ? 200 : 502).json(r.ok ? { ok: true, id: r.id } : { error: "Shopline 沒有收下這則回覆（" + r.status + "）", detail: r.detail });
+        }
+
+        // 查一張訂單會被判成現貨還是預購（管理者檢查用）
+        case "shipInfo": {
+          adminOnly();
+          const oid = String(body.orderId || "");
+          if (!/^[a-f0-9]{24}$/.test(oid)) return res.status(400).json({ error: "訂單編號不對" });
+          const sh = await shipOf(oid);
+          return res.json({ ok: true, ship: sh, plan: plan(sh.cat, await loadConfig(), sh.vars || null) });
         }
 
         case "config":

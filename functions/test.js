@@ -1,6 +1,6 @@
 // 分類規則的單元測試（範例都是自己寫的句子，不放真實客人訊息）
 const assert = require("assert");
-const { classify, plan, maskDigits } = require("./classify");
+const { classify, plan, resolveShip, fill, maskDigits } = require("./classify");
 const cases = [
   ["先不取消好了，可以幫我併單嗎", "modify"],
   ["幫我取消，我重下單", "cancel"],
@@ -36,4 +36,22 @@ assert.strictEqual(plan("ship_time", { live: true, auto: {}, templates: { ship_t
 assert.strictEqual(plan("ship_time", { live: true, auto: { ship_time: true }, templates: { ship_time: "x" } }).auto, true);
 assert.strictEqual(plan("cancel", { live: true, auto: { cancel: true }, templates: {} }).auto, false);
 assert.strictEqual(plan("closing", {}).mode, "skip");
-console.log("ok", cases.length + 10, "checks");
+// 出貨時間：用訂單內容分現貨／預購
+const it = (q, note, name) => ({ preorder_quantity: q, preorder_note_translations: note == null ? {} : { "zh-hant": note }, title_translations: { "zh-hant": name || "測試商品" } });
+const ord = (items, ds, status) => ({ status: status || "pending", order_delivery: { status: ds || "pending" }, subtotal_items: items });
+const PRE = "下單注意:此商品為預購商品 預計2027/01/13開始出貨";
+assert.strictEqual(resolveShip(ord([it(0, null)])).cat, "ship_time");
+assert.strictEqual(resolveShip(ord([it(0, PRE)])).cat, "ship_time"); // 有預購提示但這件是現貨數量
+assert.strictEqual(resolveShip(ord([it(1, "此為現貨商品,將於5-7個工作天完成出貨")])).cat, "ship_time");
+const r1 = resolveShip(ord([it(0, null, "A"), it(1, PRE, "外套-紫色"), it(1, "下單注意:此商品為預購商品 預計2027/02/03開始出貨", "毛衣-咖色")]));
+assert.strictEqual(r1.cat, "ship_preorder"); assert.strictEqual(r1.vars["預計出貨日"], "2027/02/03"); assert.strictEqual(r1.vars["預購品項"], "外套-紫色\n毛衣-咖色");
+assert.strictEqual(resolveShip(ord([it(1, null)])).cat, "ship_other");
+assert.strictEqual(resolveShip(ord([it(1, "預購商品 近期出貨")])).cat, "ship_other");
+assert.strictEqual(resolveShip(ord([it(0, null)], "shipping")).cat, "ship_other");
+assert.strictEqual(resolveShip(ord([it(0, null)], "pending", "cancelled")).cat, "ship_other");
+assert.strictEqual(resolveShip(null).cat, "ship_other");
+assert.strictEqual(fill("預計{預計出貨日}出貨 {其他}", { "預計出貨日": "2027/01/13" }), "預計2027/01/13出貨 {其他}");
+const cfgP = { live: true, auto: { ship_preorder: true }, templates: { ship_preorder: "{預購品項}\n預計{預計出貨日}開始出貨" } };
+assert.strictEqual(plan("ship_preorder", cfgP, r1.vars).text, "外套-紫色\n毛衣-咖色\n預計2027/02/03開始出貨");
+assert.strictEqual(plan("ship_preorder", cfgP, null).mode, "human"); // 欄位沒填到不送
+console.log("ok", cases.length + 24, "checks");
