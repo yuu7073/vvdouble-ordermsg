@@ -103,8 +103,11 @@ assert.strictEqual(sheetRow(["t", "N", "x", "y", "退刷", "", 294, true, 46372]
 assert.strictEqual(sheetRow(["t", "N", "x", "y", "退刷", "", 294, true, "12/16"], 2).refundDate, "12/16");
 assert.strictEqual(sheetRow(["t", "N", "x", "y", "退刷", "", 294, true, ""], 2).refundDate, "");
 [["收到商品有瑕疵", "defect"], ["收到的外套拉鍊是壞的 可以換一件新的嗎", "defect"], ["衣服有破洞", "defect"], ["少寄一件上衣", "defect"], ["有瑕疵想退貨 流程怎麼走", "defect"],
- ["可以幫我把尺寸改成XL嗎", "modify"], ["想換尺寸可以嗎", "modify"], ["收到 謝謝", "closing"], ["好的 謝謝", "closing"], ["收到了 但少一件", "defect".length ? "other" : ""],
+ ["可以幫我把尺寸改成XL嗎", "modify"], ["想換尺寸可以嗎", "modify"], ["收到 謝謝", "closing"], ["好的 謝謝", "closing"], ["收到了 但少一件", "defect"],
  ["請問這款外套白色還有貨嗎", "product"], ["請問什麼時候會出貨呢", "ship_time"]].forEach(([t, want]) => assert.strictEqual(classify({ type: "text", text: t }).cat, want, t));
+// 11/10–12/16 訊息研究抓到的漏判
+[["正確的款式名稱: 測試上衣-白色\n數量:1\n原因:太大\n退款方式:購物金", "return_form"], ["你好 我訂購兩件商品 可是只有寄來一件", "defect"], ["我收到包裹裡面沒有背心", "defect"], ["請問我可以改宅配嗎？", "modify"]]
+  .forEach(([t, want]) => assert.strictEqual(classify({ type: "text", text: t }).cat, want, t));
 // 設定一致性：每個類別都有群組、每個範本都有短名
 Object.keys(CATS).forEach((k) => { assert(GROUPS.some((g) => g.cats.indexOf(k) >= 0), "no group: " + k); if (CATS[k].tpl) assert(TEMPLATES[CATS[k].tpl], "no template: " + k); });
 Object.keys(TEMPLATES).forEach((k) => assert(TPL_SHORT[k], "no short name: " + k));
