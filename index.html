@@ -173,7 +173,10 @@ var VVAuth = (function(){
   async function post(action, payload){
     var u = auth.currentUser; if (!u) throw new Error('請先登入');
     var tk = await u.getIdToken();
-    var r = await fetch(FN, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tk }, body: JSON.stringify(Object.assign({ action: action }, payload || {})) });
+    var opt = { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tk }, body: JSON.stringify(Object.assign({ action: action }, payload || {})) };
+    var r;
+    try { r = await fetch(FN, opt); }
+    catch (e0) { if (action !== 'me' && action !== 'list' && action !== 'config' && action !== 'log' && action !== 'thread') throw e0; await new Promise(function(ok){ setTimeout(ok, 1500); }); r = await fetch(FN, opt); } // 只有讀取類的動作會自動重試一次
     var j = await r.json().catch(function(){ return {}; });
     if (!r.ok) { var e = new Error(j.error || ('HTTP ' + r.status)); e.status = r.status; e.detail = j.detail || ''; throw e; }
     return j;

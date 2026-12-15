@@ -20,6 +20,8 @@ const cases = [
   ["白色還有貨嗎？", "product"],
   ["因為尺寸太大，可退貨嗎？", "return_ask"],
   ["宅配週五前能到貨嗎？", "ship_time"],
+  ["請問退貨退款流程已經完成了嗎？", "refund_status"],
+  ["訂單說某天才出貨，但在系統上看顯示已完成，這樣沒問題嗎", "ship_other"],
 ];
 cases.forEach(([t, exp]) => assert.strictEqual(classify({ type: "text", text: t }).cat, exp, t));
 assert.strictEqual(classify({ type: "image", text: "" }).cat, "image");

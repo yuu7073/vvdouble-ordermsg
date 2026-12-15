@@ -14,6 +14,7 @@ const CATS = {
   cancel:        { label: "取消訂單", mode: "human" },
   modify:        { label: "併單改單", mode: "reply", tpl: "modify" },
   ship_time:     { label: "出貨時間", mode: "reply", tpl: "ship_time" },
+  ship_other:    { label: "出貨狀況", mode: "human" },
   product:       { label: "商品庫存", mode: "human" },
   other:         { label: "其他", mode: "human" },
 };
@@ -64,6 +65,9 @@ function classify(msg) {
       /^(好|ok|OK|Ok|嗯|恩|謝謝|感謝|感恩|了解|瞭解|收到|知道了|沒問題|麻煩|辛苦)/.test(bare) &&
       !/取消|退貨|退款|換|改/.test(bare)) return { cat: "closing" };
 
+  // 4) 問退貨／退款處理到哪了 → 退款進度
+  if (/(?:退款|退刷|退貨).{0,10}(?:完成|好了|處理好|進度|了嗎|了沒|收到了)/.test(t) && hasQuestion(t)) return { cat: "refund_status" };
+
   // 4) 退貨：問怎麼退 → 給申請表；其餘（寄回時間、單據…）轉人工
   if (mentionsReturn) {
     const asking = /流程|怎麼|如何|可以退|能退|可退|想退|要退|申請|需要退/.test(t);
@@ -82,7 +86,11 @@ function classify(msg) {
   if (/併單|合併訂單|訂單.*合併|合併.*訂單|修改訂單|更改訂單|改(?:成|為)?.{0,6}(?:地址|門市|尺寸|顏色|收件|超商|付款)|換.{0,4}(?:門市|地址|超商)/.test(t)) return { cat: "modify" };
 
   // 8) 出貨、到貨時間
-  if (/出貨|寄出|到貨|配送|什麼時候.*(?:到|寄|收)|何時.*(?:到|寄|收)|幾天.*(?:到|寄|收)|多久.*(?:到|寄|收)/.test(t)) return { cat: "ship_time" };
+  if (/出貨|寄出|到貨|配送|什麼時候.*(?:到|寄|收)|何時.*(?:到|寄|收)|幾天.*(?:到|寄|收)|多久.*(?:到|寄|收)/.test(t)) {
+    // 單純問時間才套範本；提到訂單狀態、落差的要人看
+    const simple = t.length <= 45 && !/顯示|已完成|狀態|但是|但在|可是|卻|還沒收到|沒收到|已經.*天|超過/.test(t);
+    return { cat: simple ? "ship_time" : "ship_other" };
+  }
 
   // 9) 商品、庫存
   if (/有貨|現貨|預購|補貨|追加|還有.*(?:嗎|可以買)|還會.*(?:出|進)|庫存/.test(t)) return { cat: "product" };

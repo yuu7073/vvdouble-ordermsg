@@ -10,7 +10,7 @@ const { CATS, TEMPLATES, classify, plan, maskDigits, norm } = require("./classif
 const SHOPLINE_TOKEN = defineSecret("SHOPLINE_TOKEN"); // 與官網批次中心共用
 admin.initializeApp();
 
-const VERSION = "2026-12-16a";
+const VERSION = "2026-12-16b";
 const SL = "https://open.shopline.io/v1";
 const TOOL = "ordermsg";
 const MAX_AUTO_PER_SCAN = 20;
