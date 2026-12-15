@@ -12,7 +12,7 @@ const { CATS, TEMPLATES, GROUPS, classify, plan, resolveShip, maskDigits, norm }
 const SHOPLINE_TOKEN = defineSecret("SHOPLINE_TOKEN"); // 與官網批次中心共用
 admin.initializeApp();
 
-const VERSION = "2026-12-16d";
+const VERSION = "2026-12-16e";
 const SL = "https://open.shopline.io/v1";
 const TOOL = "ordermsg";
 const MAX_AUTO_PER_SCAN = 20;
@@ -131,8 +131,11 @@ async function sheetRows(sheetId) {
   const d = await gs("GET", sheetId, `/values/${encodeURIComponent(TAB + "!A2:M")}?valueRenderOption=UNFORMATTED_VALUE`);
   return (d.values || []).map((a, i) => C.sheetRow(a, i + 2)).filter((r) => r.orderNumber || r.items || r.bank);
 }
-async function sheetAppend(sheetId, arr) {
-  await gs("POST", sheetId, `/values/${encodeURIComponent(TAB + "!A:M")}:append?valueInputOption=RAW&insertDataOption=OVERWRITE`, { values: [arr] });
+// 寫在最後一筆資料的下一列（不用 append：整欄的核取方塊會讓它誤判表格範圍，寫到最底下）
+async function sheetAppend(sheetId, arr, rows) {
+  const next = Math.max(1, ...rows.map((r) => r.row || 0)) + 1;
+  await gs("PUT", sheetId, `/values/${encodeURIComponent(`${TAB}!A${next}:M${next}`)}?valueInputOption=RAW`, { values: [arr] });
+  return next;
 }
 async function sheetSet(sheetId, a1, values) {
   await gs("PUT", sheetId, `/values/${encodeURIComponent(TAB + "!" + a1)}?valueInputOption=RAW`, { values: [values] });
@@ -152,12 +155,12 @@ async function recordToSheet(cfg, rows, it, text, cat) {
       await sheetSet(cfg.sheetId, `E${target.row}:F${target.row}`, [target.method || p.method || "匯款", p.bank || norm(text)]);
       target.bank = "x"; return "updated";
     }
-    await sheetAppend(cfg.sheetId, [nowTaipei(), orderNumber, "", "", p.method || "匯款", p.bank || norm(text), "", false, "", "", "只收到匯款資料", orderId, msgId]);
-    rows.push(C.sheetRow([nowTaipei(), orderNumber, "", "", "匯款", "x", "", false, "", "", "", orderId, msgId], 0));
+    const n1 = await sheetAppend(cfg.sheetId, [nowTaipei(), orderNumber, "", "", p.method || "匯款", p.bank || norm(text), "", false, "", "", "只收到匯款資料", orderId, msgId], rows);
+    rows.push(C.sheetRow([nowTaipei(), orderNumber, "", "", "匯款", "x", "", false, "", "", "", orderId, msgId], n1));
     return "added";
   }
-  await sheetAppend(cfg.sheetId, [nowTaipei(), orderNumber, p.items, p.reason, p.method, p.bank, "", false, "", "", "", orderId, msgId]);
-  rows.push(C.sheetRow([nowTaipei(), orderNumber, p.items, p.reason, p.method, p.bank ? "x" : "", "", false, "", "", "", orderId, msgId], 0));
+  const n2 = await sheetAppend(cfg.sheetId, [nowTaipei(), orderNumber, p.items, p.reason, p.method, p.bank, "", false, "", "", "", orderId, msgId], rows);
+  rows.push(C.sheetRow([nowTaipei(), orderNumber, p.items, p.reason, p.method, p.bank ? "x" : "", "", false, "", "", "", orderId, msgId], n2));
   return "added";
 }
 
