@@ -12,7 +12,7 @@ const { CATS, TEMPLATES, GROUPS, classify, plan, resolveShip, maskDigits, norm }
 const SHOPLINE_TOKEN = defineSecret("SHOPLINE_TOKEN"); // 與官網批次中心共用
 admin.initializeApp();
 
-const VERSION = "2026-12-16k";
+const VERSION = "2026-12-16m";
 const SL = "https://open.shopline.io/v1";
 const TOOL = "ordermsg";
 const MAX_AUTO_PER_SCAN = 20;
@@ -46,14 +46,15 @@ async function toolUser(req) {
 }
 
 // ---------- 設定 ----------
-const AUTO_KEYS = () => Object.keys(CATS).filter((k) => CATS[k].mode === "reply").concat(["refund_notice"]);
+const AUTO_KEYS = () => Object.keys(CATS).filter((k) => CATS[k].mode === "reply").concat(["refund_notice", "pickup_remind", "overdue_notice"]);
 async function loadConfig() {
   const s = await db().ref("/ordermsg/config").get();
   const c = s.exists() ? s.val() : {};
-  return { live: c.live === true, record: c.record === true, sheetId: c.sheetId || "", auto: c.auto || {}, templates: c.templates || {} };
+  return { live: c.live === true, record: c.record === true, sheetId: c.sheetId || "", auto: c.auto || {}, templates: c.templates || {}, remindDay: remindDayOf(c.remindDay) };
 }
+const remindDayOf = (v) => { const n = parseInt(v, 10); return n >= 1 && n <= 7 ? n : 5; }; // 到店後第幾天提醒取件
 function cleanConfig(b) {
-  const out = { live: b.live === true, record: b.record === true, sheetId: "", auto: {}, templates: {} };
+  const out = { live: b.live === true, record: b.record === true, sheetId: "", auto: {}, templates: {}, remindDay: remindDayOf(b.remindDay) };
   const m = String(b.sheetId || "").match(/(?:\/d\/)?([A-Za-z0-9_-]{25,})/);
   if (m) out.sheetId = m[1];
   AUTO_KEYS().forEach((k) => { out.auto[k] = !!((b.auto || {})[k]); });
@@ -217,6 +218,60 @@ async function decide(base, it, cfg, lazyRows, st, text) {
   return p;
 }
 
+// ---------- 主動通知：取件提醒、逾期未取退回 ----------
+const DAY = 86400000;
+async function searchOrders(params) {
+  const out = [];
+  const qs = Object.keys(params).map((k) => (Array.isArray(params[k]) ? params[k].map((v) => `${k}[]=${encodeURIComponent(v)}`).join("&") : `${k}=${encodeURIComponent(params[k])}`)).join("&");
+  for (let page = 1; page <= 8; page++) {
+    const r = await slFetch(`/orders/search?${qs}&per_page=50&page=${page}`);
+    if (r.status !== 200) throw new Error("Shopline 讀取訂單失敗（" + r.status + "）");
+    const items = (r.body || {}).items || [];
+    out.push(...items);
+    if (items.length < 50) break;
+  }
+  return out;
+}
+// 要提醒／通知的訂單清單（含之前是否發過）
+async function noticeCandidates(cfg) {
+  const now = Date.now();
+  const day0 = Date.parse(new Date(now - cfg.remindDay * DAY + 8 * 3600000).toISOString().slice(0, 10) + "T00:00:00+08:00"); // 台北時間那一天的 00:00
+  const [arr, ret] = await Promise.all([
+    searchOrders({ delivery_status: "arrived", arrived_after: new Date(day0).toISOString(), arrived_before: new Date(day0 + DAY - 1000).toISOString() }),
+    searchOrders({ delivery_statuses: ["returned", "returning"], returned_after: new Date(now - 6 * DAY).toISOString() }),
+  ]);
+  const list = arr.map((o) => C.noticeOf(o, "pickup_remind")).concat(ret.map((o) => C.noticeOf(o, "overdue_notice"))).filter(Boolean);
+  const seen = await Promise.all(list.map((c) => db().ref(`/ordermsg/notice/${c.orderId}/${c.kind}`).get()));
+  list.forEach((c, i) => { const v = seen[i].exists() ? seen[i].val() : null; c.sentAt = v ? v.at || 0 : 0; c.sentBy = v ? v.by || "" : ""; });
+  return list;
+}
+// 發一則通知；逾期未取會先看客服是不是已經手動通知過
+async function sendNotice(c, cfg, by) {
+  const ref = db().ref(`/ordermsg/notice/${c.orderId}/${c.kind}`);
+  if ((await ref.get()).exists()) return { ok: true, result: "already" };
+  const t = C.noticeText(c, cfg);
+  if (!t.ok) return { ok: false, why: t.why };
+  if (c.kind === "overdue_notice") {
+    try { const th = await getThread(c.orderId, 12); if (th.some((m) => m.byMerchant && !m.note && /逾期未取|退回來/.test(m.text))) { await ref.set({ at: Date.now(), by: "客服已通知" }); return { ok: true, result: "already" }; } } catch (e) {}
+  }
+  const r = await sendOrderMessage(c.orderId, t.text);
+  await addLog({ src: "notice", convId: c.orderId, orderNumber: c.orderNumber, cat: c.kind, act: r.ok ? "sent" : "failed", by, status: r.status });
+  if (!r.ok) return { ok: false, why: "Shopline 沒有收下（" + r.status + "）" };
+  await ref.set({ at: Date.now(), by });
+  return { ok: true, result: "sent" };
+}
+// 排程：開了自動才發，只在台北時間 10:00–20:00、一小時最多跑一次
+async function runNotices(cfg, out) {
+  if (!cfg.live || !(cfg.auto.pickup_remind || cfg.auto.overdue_notice)) return;
+  const hr = new Date(Date.now() + 8 * 3600000).getUTCHours();
+  if (hr < 10 || hr >= 20) return;
+  const last = (await db().ref("/ordermsg/meta/noticeRunAt").get()).val() || 0;
+  if (Date.now() - last < 55 * 60000) return;
+  await db().ref("/ordermsg/meta").update({ noticeRunAt: Date.now() });
+  const list = (await noticeCandidates(cfg)).filter((c) => !c.sentAt && cfg.auto[c.kind]).slice(0, 60);
+  for (const c of list) { const r = await sendNotice(c, cfg, "排程"); if (r.ok && r.result === "sent") out.notified++; }
+}
+
 // 紀錄只留 120 天（一天清一次）
 async function pruneLog() {
   const last = (await db().ref("/ordermsg/meta/prunedAt").get()).val() || 0;
@@ -309,6 +364,7 @@ async function runScan(by) {
       }
     } catch (e) { console.error("notice", e.message); }
   }
+  try { await runNotices(cfg, out); } catch (e) { console.error("notices", e.message); }
   await db().ref("/ordermsg/meta").update({ lastScanAt: Date.now(), lastScan: out });
   try { await pruneLog(); } catch (e) { console.error("prune", e.message); }
   return out;
@@ -452,7 +508,7 @@ exports.ordermsg = onRequest(
               const t0 = Date.parse(r.msgAt || ""); if (t0 && r.at > t0) { c.mins += (r.at - t0) / 60000; c.minsN++; }
             } else if (r.act === "sent") c.auto++;
           });
-          const rows = Object.keys(cats).map((k) => Object.assign({ cat: k, label: k === "refund_notice" ? "退款完成通知" : (CATS[k] || {}).label || k }, cats[k], { avgMin: cats[k].minsN ? Math.round(cats[k].mins / cats[k].minsN) : null })).sort((a, b) => b.n - a.n);
+          const rows = Object.keys(cats).map((k) => Object.assign({ cat: k, label: C.NOTICE_LABEL[k] || (CATS[k] || {}).label || k }, cats[k], { avgMin: cats[k].minsN ? Math.round(cats[k].mins / cats[k].minsN) : null })).sort((a, b) => b.n - a.n);
           const dlist = []; for (let i = 6; i >= 0; i--) { const k = dayKey(Date.now() - i * 86400000); dlist.push({ d: k, n: days[k] || 0 }); }
           return res.json({ ok: true, rows, days: dlist });
         }
@@ -483,6 +539,25 @@ exports.ordermsg = onRequest(
           return res.json({ ok: true, result });
         }
 
+        // 主動通知清單（只有訂單編號、物流方式、日期，不含姓名電話）
+        case "notices": {
+          const cfg = await loadConfig();
+          const list = await noticeCandidates(cfg);
+          return res.json({ ok: true, remindDay: cfg.remindDay, live: cfg.live, auto: { pickup_remind: !!cfg.auto.pickup_remind, overdue_notice: !!cfg.auto.overdue_notice },
+            rows: list.map((c) => Object.assign({}, c, { ready: C.noticeText(c, cfg).ok, why: C.noticeText(c, cfg).why || "" })) });
+        }
+        // 手動發一則通知（訂單要在目前的清單裡才發，不接受任意訂單編號）
+        case "sendNotice": {
+          const cfg = await loadConfig();
+          const kind = String(body.kind || ""), orderId = String(body.orderId || "");
+          if (!isId(orderId) || !C.NOTICE_LABEL[kind]) return res.status(400).json({ error: "參數不對" });
+          const c = (await noticeCandidates(cfg)).find((x) => x.orderId === orderId && x.kind === kind);
+          if (!c) return res.status(409).json({ error: "這張訂單現在不在通知清單裡" });
+          const r = await sendNotice(c, cfg, user.email);
+          if (!r.ok) return res.status(502).json({ error: r.why });
+          return res.json({ ok: true, result: r.result });
+        }
+
         // 報表摘要（不回傳匯款資料內容）
         case "refunds": {
           const cfg = await loadConfig();
@@ -497,7 +572,7 @@ exports.ordermsg = onRequest(
 
         case "config": {
           const cfg = await loadConfig();
-          return res.json({ ok: true, config: cfg, cats: CATS, templates: TEMPLATES, short: C.TPL_SHORT, groups: GROUPS, baseCats: C.BASE_CATS, autoKeys: AUTO_KEYS(), sheetUrl: cfg.sheetId ? `https://docs.google.com/spreadsheets/d/${cfg.sheetId}/edit` : "" });
+          return res.json({ ok: true, config: cfg, cats: CATS, templates: TEMPLATES, short: C.TPL_SHORT, groups: GROUPS, baseCats: C.BASE_CATS, noticeLabels: C.NOTICE_LABEL, autoKeys: AUTO_KEYS(), sheetUrl: cfg.sheetId ? `https://docs.google.com/spreadsheets/d/${cfg.sheetId}/edit` : "" });
         }
 
         case "saveConfig": {

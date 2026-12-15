@@ -236,6 +236,7 @@ td.nw{white-space:nowrap;font-variant-numeric:tabular-nums}
     <nav class="seg" id="nav">
       <button data-v="desk" class="on">工作台</button>
       <button data-v="refund">退款<span class="badge" id="navBadge" style="display:none"></span></button>
+      <button data-v="notice">通知</button>
       <button data-v="stats">統計</button>
       <button data-v="cfg">範本與開關</button>
       <button data-v="log">紀錄</button>
@@ -293,6 +294,19 @@ td.nw{white-space:nowrap;font-variant-numeric:tabular-nums}
     <div class="box" style="padding:4px 8px 8px;overflow:auto"><table><thead><tr><th>登記時間</th><th>訂單</th><th>退貨品項</th><th>方式</th><th>匯款資料</th><th>金額</th><th>退款</th><th>通知</th></tr></thead><tbody id="rfBody"></tbody></table></div>
   </div></section>
 
+  <!-- 通知 -->
+  <section class="view page" id="vNotice"><div class="wrap">
+    <div class="box"><div class="rowx">
+      <div class="minis">
+        <div class="mini"><b id="ntRemind">0</b><span>待提醒取件</span></div>
+        <div class="mini"><b id="ntOverdue">0</b><span>逾期未取待通知</span></div>
+        <div class="mini"><b id="ntSent">0</b><span>已發</span></div>
+      </div>
+      <div class="sp"></div><span class="who" id="ntMsg"></span>
+    </div></div>
+    <div class="box" style="padding:4px 8px 8px;overflow:auto"><table><thead><tr><th>類型</th><th>訂單</th><th>取貨方式</th><th>到店日</th><th>退回日</th><th>狀態</th><th></th></tr></thead><tbody id="ntBody"></tbody></table></div>
+  </div></section>
+
   <!-- 統計 -->
   <section class="view page" id="vStats"><div class="wrap">
     <div class="box"><h3>近 7 天進線</h3><div class="bars" id="stBars"></div></div>
@@ -307,6 +321,7 @@ td.nw{white-space:nowrap;font-variant-numeric:tabular-nums}
           <h3>開關</h3>
           <div class="swrow main"><span>自動發送</span><label class="sw"><input type="checkbox" id="cfgLive"><i></i></label></div>
           <div class="swrow main"><span>自動登記到報表</span><label class="sw"><input type="checkbox" id="cfgRecord"><i></i></label></div>
+          <div class="swrow main"><span>到店後第幾天提醒取件</span><select id="cfgRemind" class="recat"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option></select></div>
           <div class="grp">自動發送開啟時，哪些類型自動回</div>
           <div id="cfgAuto"></div>
         </div>
@@ -339,7 +354,7 @@ td.nw{white-space:nowrap;font-variant-numeric:tabular-nums}
 var VVAuth = (function(){
   var FN = 'https://asia-east1-vvdouble-shopline.cloudfunctions.net/ordermsg';
   var CFG = { apiKey: 'AIzaSyCFko3GsOnQA2WTJSf4KtHKb-hbn650vps', authDomain: 'vvdouble-shopline.firebaseapp.com', projectId: 'vvdouble-shopline', appId: '1:850773404357:web:741da68635e4f815d79eac' };
-  var READS = { me: 1, list: 1, config: 1, log: 1, detail: 1, refunds: 1, stats: 1 };
+  var READS = { me: 1, list: 1, config: 1, log: 1, detail: 1, refunds: 1, stats: 1, notices: 1 };
   if (!firebase.apps.length) firebase.initializeApp(CFG);
   var auth = firebase.auth();
   var me = null, waiters = [], fired = false;
@@ -391,7 +406,7 @@ var VVAuth = (function(){
 (function(){
   var ADMIN_ORDER = 'https://admin.shoplineapp.com/admin/vvdoubleservice206/orders/';
   var $ = function(id){ return document.getElementById(id); };
-  var S = { view: 'desk', scope: 'todo', page: 1, items: [], group: '', cat: '', fmode: '', q: '', sel: '', me: null, cats: {}, tpls: {}, short: {}, groups: [], baseCats: [], cfg: null, autoKeys: [], hasSheet: false, cfgBuilt: false, logRows: [], logF: '' };
+  var S = { view: 'desk', scope: 'todo', page: 1, items: [], group: '', cat: '', fmode: '', q: '', sel: '', me: null, cats: {}, tpls: {}, short: {}, groups: [], baseCats: [], noticeLabels: {}, cfg: null, autoKeys: [], hasSheet: false, cfgBuilt: false, logRows: [], logF: '' };
   var G = { ship: 'ship', return: 'return', order: 'order', product: 'product', misc: 'misc' };
 
   function h(tag, cls, text){ var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
@@ -516,6 +531,7 @@ var VVAuth = (function(){
     Object.keys(S.tpls).forEach(function(k){
       var text = ((S.cfg || {}).templates || {})[k]; if (!text) return;
       if (k === 'cancel_ok' && it.op !== 'cancel') return; // 這則範本會連同取消訂單，只在可取消的訂單出現
+      if (k === 'pickup_remind' || k === 'overdue_notice') return; // 主動通知用的，不放在回覆區
       var c = h('button', 'chip' + (k === tplKey ? ' on' : ''), S.short[k] || k);
       c.addEventListener('click', function(){ ta.value = k === it.tpl && it.reply ? it.reply : text; tplKey = k; baseText = ta.value; [].forEach.call(bar.children, function(x){ x.classList.remove('on'); }); c.classList.add('on'); clearTimeout(timer); disarm(); ta.focus(); });
       bar.appendChild(c);
@@ -620,6 +636,37 @@ var VVAuth = (function(){
     } catch (e) { $('rfMsg').textContent = e.message; $('rfMsg').className = 'who err'; }
   }
 
+  /* ---------- 通知 ---------- */
+  async function loadNotices(){
+    var tb = $('ntBody'); tb.textContent = ''; $('ntMsg').textContent = '讀取中'; $('ntMsg').className = 'who';
+    function empty(t, cls){ var tr = h('tr'); var td = h('td', cls || 'empty', t); td.colSpan = 7; tr.appendChild(td); tb.appendChild(tr); }
+    try {
+      var j = await VVAuth.call('notices'); var rows = j.rows || []; $('ntMsg').textContent = '到店後第 ' + j.remindDay + ' 天提醒';
+      $('ntRemind').textContent = rows.filter(function(r){ return r.kind === 'pickup_remind' && !r.sentAt; }).length;
+      $('ntOverdue').textContent = rows.filter(function(r){ return r.kind === 'overdue_notice' && !r.sentAt; }).length;
+      $('ntSent').textContent = rows.filter(function(r){ return r.sentAt; }).length;
+      if (!rows.length) empty('目前沒有要通知的訂單');
+      rows.sort(function(a, b){ return (a.sentAt ? 1 : 0) - (b.sentAt ? 1 : 0) || (a.kind < b.kind ? 1 : -1); }).forEach(function(r){
+        var tr = h('tr'); var k = h('td', 'nw'); k.appendChild(h('span', 'pill ' + (r.kind === 'overdue_notice' ? 'warn' : 'blue'), S.noticeLabels[r.kind] || r.kind)); tr.appendChild(k);
+        var on = h('td', 'nw'); var a = h('a', '', r.orderNumber); a.href = ADMIN_ORDER + encodeURIComponent(r.orderId); a.style.color = 'inherit'; a.target = '_blank'; a.rel = 'noopener'; on.appendChild(a); tr.appendChild(on);
+        tr.appendChild(h('td', '', r.via)); tr.appendChild(h('td', 'nw', r.arrived)); tr.appendChild(h('td', 'nw', r.returned));
+        var st = h('td', 'nw'); st.appendChild(h('span', 'pill ' + (r.sentAt ? 'ok' : r.ready ? '' : 'warn'), r.sentAt ? (r.sentBy === '客服已通知' ? '客服已通知' : '已發 ' + fmt(r.sentAt)) : r.ready ? '待發' : r.why)); tr.appendChild(st);
+        var op = h('td', 'nw');
+        if (!r.sentAt && r.ready) {
+          var b = h('button', 'btn', '發送'); var armed = false, tm = null;
+          b.addEventListener('click', async function(){
+            if (!armed) { armed = true; b.textContent = '確定發給客人'; b.className = 'btn warn'; tm = setTimeout(function(){ armed = false; b.textContent = '發送'; b.className = 'btn'; }, 4000); return; }
+            clearTimeout(tm); b.disabled = true;
+            try { var x = await VVAuth.call('sendNotice', { orderId: r.orderId, kind: r.kind }); toast(x.result === 'already' ? '這張之前已通知過' : '已發送'); loadNotices(); }
+            catch (e) { b.disabled = false; armed = false; b.textContent = '發送'; b.className = 'btn'; toast(e.message, true); }
+          });
+          op.appendChild(b);
+        }
+        tr.appendChild(op); tb.appendChild(tr);
+      });
+    } catch (e) { $('ntMsg').textContent = ''; empty(e.message, 'empty err'); }
+  }
+
   /* ---------- 統計 ---------- */
   function mins(n){ if (n == null) return ''; return n < 60 ? n + ' 分' : Math.floor(n / 60) + ' 小時 ' + (n % 60) + ' 分'; }
   async function loadStats(){
@@ -643,10 +690,10 @@ var VVAuth = (function(){
   function buildCfg(){
     if (S.cfgBuilt || !S.cfg) return;
     var cfg = S.cfg, isAdmin = !!(S.me && S.me.admin);
-    $('cfgLive').checked = !!cfg.live; $('cfgRecord').checked = !!cfg.record; $('cfgSheet').value = S.sheetUrl || '';
+    $('cfgLive').checked = !!cfg.live; $('cfgRecord').checked = !!cfg.record; $('cfgRemind').value = String(cfg.remindDay || 5); $('cfgSheet').value = S.sheetUrl || '';
     var ab = $('cfgAuto'); ab.textContent = '';
     S.autoKeys.forEach(function(k){
-      var r = h('div', 'swrow'); r.appendChild(h('span', '', k === 'refund_notice' ? '退款完成通知（助理勾選後）' : (S.cats[k] || {}).label || k));
+      var r = h('div', 'swrow'); r.appendChild(h('span', '', k === 'refund_notice' ? '退款完成通知（助理勾選後）' : S.noticeLabels[k] ? '通知：' + S.noticeLabels[k] : (S.cats[k] || {}).label || k));
       var lb = h('label', 'sw'); var cb = h('input'); cb.type = 'checkbox'; cb.checked = !!(cfg.auto || {})[k]; cb.dataset.auto = k; lb.appendChild(cb); lb.appendChild(h('i')); r.appendChild(lb); ab.appendChild(r);
     });
     var tb = $('cfgTpl'); tb.textContent = '';
@@ -659,11 +706,11 @@ var VVAuth = (function(){
       th.appendChild(cnt); ta.addEventListener('input', function(){ cnt.textContent = ta.value.length + ' 字'; });
       tp.appendChild(th); tp.appendChild(ta); tb.appendChild(tp);
     });
-    [].forEach.call(document.querySelectorAll('#vCfg input,#vCfg textarea,#cfgSave,#cfgCheck'), function(x){ x.disabled = !isAdmin; });
+    [].forEach.call(document.querySelectorAll('#vCfg input,#vCfg textarea,#vCfg select,#cfgSave,#cfgCheck'), function(x){ x.disabled = !isAdmin; });
     S.cfgBuilt = true;
   }
   async function saveCfg(){
-    var cfg = { live: $('cfgLive').checked, record: $('cfgRecord').checked, sheetId: $('cfgSheet').value.trim(), auto: {}, templates: {} };
+    var cfg = { live: $('cfgLive').checked, record: $('cfgRecord').checked, remindDay: parseInt($('cfgRemind').value, 10), sheetId: $('cfgSheet').value.trim(), auto: {}, templates: {} };
     [].forEach.call(document.querySelectorAll('#cfgAuto input[data-auto]'), function(x){ cfg.auto[x.dataset.auto] = x.checked; });
     [].forEach.call(document.querySelectorAll('#cfgTpl textarea[data-tpl]'), function(x){ cfg.templates[x.dataset.tpl] = x.value; });
     $('cfgSave').disabled = true; $('cfgMsg').textContent = '儲存中';
@@ -688,7 +735,7 @@ var VVAuth = (function(){
     if (!rows.length) { var tr0 = h('tr'); var td0 = h('td', 'empty', '沒有紀錄'); td0.colSpan = 6; tr0.appendChild(td0); tb.appendChild(tr0); }
     rows.forEach(function(r){
       var tr = h('tr'); tr.appendChild(h('td', 'nw', fmt(r.at))); tr.appendChild(h('td', 'nw', r.orderNumber || ''));
-      tr.appendChild(h('td', '', r.cat === 'refund_notice' ? '退款完成通知' : (S.cats[r.cat] || {}).label || r.cat || ''));
+      tr.appendChild(h('td', '', S.noticeLabels[r.cat] || (S.cats[r.cat] || {}).label || r.cat || ''));
       var a = h('td', 'nw'); a.appendChild(h('span', 'pill ' + (ACTC[r.act] || ''), (ACT[r.act] || r.act || '') + (r.op === 'cancel' ? (r.act === 'sent' ? '・已取消訂單' : '・取消訂單') : '') + (r.act === 'failed' && r.status ? ' ' + r.status : ''))); tr.appendChild(a);
       tr.appendChild(h('td', 'nw', r.rec === 'added' ? '新增' : r.rec === 'updated' ? '補上匯款資料' : r.rec === 'exists' ? '已有' : r.rec === 'failed' ? '失敗' : ''));
       tr.appendChild(h('td', 'nw', r.by || '')); tb.appendChild(tr);
@@ -703,15 +750,15 @@ var VVAuth = (function(){
   }
 
   /* ---------- 切換 ---------- */
-  var VIEWS = { desk: 'vDesk', refund: 'vRefund', stats: 'vStats', cfg: 'vCfg', log: 'vLog' };
+  var VIEWS = { desk: 'vDesk', refund: 'vRefund', notice: 'vNotice', stats: 'vStats', cfg: 'vCfg', log: 'vLog' };
   function setView(v){
     S.view = v;
     [].forEach.call($('nav').children, function(b){ b.classList.toggle('on', b.dataset.v === v); });
     Object.keys(VIEWS).forEach(function(k){ $(VIEWS[k]).style.display = k === v ? (k === 'desk' ? 'flex' : 'block') : 'none'; });
-    if (v === 'desk') loadList(S.items.length > 0); else if (v === 'refund') loadRefunds(); else if (v === 'stats') loadStats(); else if (v === 'cfg') buildCfg(); else loadLog();
+    if (v === 'desk') loadList(S.items.length > 0); else if (v === 'refund') loadRefunds(); else if (v === 'notice') loadNotices(); else if (v === 'stats') loadStats(); else if (v === 'cfg') buildCfg(); else loadLog();
   }
   $('nav').addEventListener('click', function(e){ var b = e.target.closest('button'); if (b) setView(b.dataset.v); });
-  $('btnRefresh').addEventListener('click', function(){ if (S.view === 'desk') loadList(); else if (S.view === 'refund') loadRefunds(); else if (S.view === 'stats') loadStats(); else if (S.view === 'log') loadLog(); });
+  $('btnRefresh').addEventListener('click', function(){ if (S.view === 'desk') loadList(); else if (S.view === 'refund') loadRefunds(); else if (S.view === 'notice') loadNotices(); else if (S.view === 'stats') loadStats(); else if (S.view === 'log') loadLog(); });
   $('btnOut').addEventListener('click', function(){ VVAuth.signOut(); });
   $('scope').addEventListener('click', function(e){ var b = e.target.closest('button'); if (!b) return; S.scope = b.dataset.s; S.page = 1; S.fmode = ''; S.group = ''; S.cat = ''; [].forEach.call($('scope').children, function(x){ x.classList.toggle('on', x === b); }); loadList(); });
   $('stats').addEventListener('click', function(e){ var b = e.target.closest('.stat'); if (!b) return; if (S.scope !== 'todo') { S.scope = 'todo'; [].forEach.call($('scope').children, function(x){ x.classList.toggle('on', x.dataset.s === 'todo'); }); S.fmode = b.dataset.m; S.group = ''; S.cat = ''; loadList(); return; } S.fmode = S.fmode === b.dataset.m ? '' : b.dataset.m; S.group = ''; S.cat = ''; renderDesk(); });
@@ -726,7 +773,7 @@ var VVAuth = (function(){
     S.me = me; $('who').textContent = me.name || me.email || '';
     if (!me.admin) $('btnScan').style.display = 'none';
     emptyDetail();
-    try { var j = await VVAuth.call('config'); S.cats = j.cats || {}; S.tpls = j.templates || {}; S.short = j.short || {}; S.groups = j.groups || []; S.cfg = j.config || {}; S.autoKeys = j.autoKeys || []; S.baseCats = j.baseCats || []; S.sheetUrl = j.sheetUrl || ''; } catch (e) { toast(e.message, true); }
+    try { var j = await VVAuth.call('config'); S.cats = j.cats || {}; S.tpls = j.templates || {}; S.short = j.short || {}; S.groups = j.groups || []; S.cfg = j.config || {}; S.autoKeys = j.autoKeys || []; S.baseCats = j.baseCats || []; S.noticeLabels = j.noticeLabels || {}; S.sheetUrl = j.sheetUrl || ''; } catch (e) { toast(e.message, true); }
     setView('desk');
   });
 })();

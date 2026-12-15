@@ -51,10 +51,12 @@ const TEMPLATES = {
   refund_card:  "退款完成通知：退刷　可用 {退款金額} {退款日期}",
   refund_credit: "退款完成通知：購物金　可用 {退款金額} {退款日期}",
   refund_bank:  "退款完成通知：匯款　可用 {退款金額} {退款日期}",
+  pickup_remind: "取件提醒：超商到店後還沒取　可用 {到店日}",
+  overdue_notice: "逾期未取：包裹已退回",
 };
 
 // 範本短名（回覆區的快速切換用）
-const TPL_SHORT = { return_sent: "已寄回收到", refund_method: "退款方式已登記", bank_ask: "請提供匯款帳戶", cancel_done: "訂單已取消", refund_ack: "已收到匯款資料", defect: "瑕疵請提供照片", cancel_ok: "已幫您取消", cancel_no: "已出貨無法取消", return_form: "退貨申請表", return_guide: "寄回說明", modify: "無法修改訂單", ship_time: "現貨出貨", ship_preorder: "預購出貨", refund_wait: "退款處理中", refund_done: "已退款", refund_card: "退刷通知", refund_credit: "購物金通知", refund_bank: "匯款通知" };
+const TPL_SHORT = { pickup_remind: "取件提醒", overdue_notice: "逾期未取退回", return_sent: "已寄回收到", refund_method: "退款方式已登記", bank_ask: "請提供匯款帳戶", cancel_done: "訂單已取消", refund_ack: "已收到匯款資料", defect: "瑕疵請提供照片", cancel_ok: "已幫您取消", cancel_no: "已出貨無法取消", return_form: "退貨申請表", return_guide: "寄回說明", modify: "無法修改訂單", ship_time: "現貨出貨", ship_preorder: "預購出貨", refund_wait: "退款處理中", refund_done: "已退款", refund_card: "退刷通知", refund_credit: "購物金通知", refund_bank: "匯款通知" };
 
 // 分類群組（畫面左側用）
 const GROUPS = [
@@ -239,6 +241,27 @@ function classifyTurn(turn) {
   return whole;
 }
 
+// 主動通知：從訂單搜尋結果挑出要提醒取件、要通知逾期退回的訂單
+//   只看超商取貨（delivery_type = pickup）；門市自取、宅配不算
+const NOTICE_LABEL = { pickup_remind: "取件提醒", overdue_notice: "逾期未取退回", refund_notice: "退款完成通知" };
+function mdTaipei(iso) { const t = Date.parse(iso || ""); if (!t) return ""; const d = new Date(t + 8 * 3600000); return (d.getUTCMonth() + 1) + "/" + d.getUTCDate(); }
+function noticeOf(order, kind) {
+  const o = order || {}, d = o.order_delivery || {};
+  if (d.delivery_type !== "pickup" || d.collected_at || !d.arrived_at || !/^[a-f0-9]{24}$/.test(String(o.id || ""))) return null;
+  if (kind === "pickup_remind") { if (d.status !== "arrived" || o.status === "cancelled" || o.status === "removed") return null; }
+  else if (kind === "overdue_notice") { if ((d.status !== "returned" && d.status !== "returning") || d.return_order_id) return null; }
+  else return null;
+  return { kind, orderId: String(o.id), orderNumber: String(o.order_number || ""), via: norm((d.name_translations || {})["zh-hant"] || ""), arrived: mdTaipei(d.arrived_at), returned: mdTaipei(d.returned_at) };
+}
+function noticeText(c, cfg) {
+  const text = norm(((cfg || {}).templates || {})[c.kind]);
+  if (!text) return { ok: false, why: "範本未設定" };
+  if (/\{到店日\}/.test(text) && !c.arrived) return { ok: false, why: "沒有到店日" };
+  const out = fill(text, { "到店日": c.arrived, "訂單編號": c.orderNumber });
+  if (/\{[^{}]+\}/.test(out)) return { ok: false, why: "範本有沒填到的欄位" };
+  return { ok: true, text: out };
+}
+
 function fill(text, vars) {
   return String(text || "").replace(/\{([^{}]+)\}/g, (m, k) => (vars && vars[k] != null ? String(vars[k]) : m));
 }
@@ -320,4 +343,4 @@ function plan(cat, cfg, vars) {
 // 客服可以手動改成的類別（工具自己會再細分現貨／預購、可取消／已出貨…）
 const BASE_CATS = ["ship_time", "ship_other", "return_ask", "return_form", "return_sent", "refund_method", "return_other", "refund_status", "refund_info", "cancel", "modify", "product", "defect", "image", "other", "closing"];
 
-module.exports = { CATS, TEMPLATES, TPL_SHORT, GROUPS, METHOD_TPL, BASE_CATS, classify, classifyTurn, withContext, pickRefundMethod, plan, resolveShip, resolveCancel, parseReturn, sheetRow, refundLookup, pendingNotices, noticePlan, fill, maskDigits, norm };
+module.exports = { CATS, TEMPLATES, TPL_SHORT, GROUPS, METHOD_TPL, BASE_CATS, NOTICE_LABEL, noticeOf, noticeText, mdTaipei, classify, classifyTurn, withContext, pickRefundMethod, plan, resolveShip, resolveCancel, parseReturn, sheetRow, refundLookup, pendingNotices, noticePlan, fill, maskDigits, norm };

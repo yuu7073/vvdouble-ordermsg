@@ -125,6 +125,19 @@ const GUIDE = "需退貨的商品請用袋子包裝好 並於7日內使用《7-1
  [tp("您好 請問有收到包裹了嗎"), "", "return_progress"], [tp("好的 謝謝"), GUIDE, "closing"]]
   .forEach(([parts, prev, want]) => assert.strictEqual(CT({ parts, prev }).cat, want, JSON.stringify(parts.map((x) => x.text || "[圖]"))));
 assert.strictEqual(require("./classify").pickRefundMethod("購物金或匯款都可以"), "");
+// 主動通知：只挑超商取貨、還沒取的
+const NO = require("./classify").noticeOf, NT = require("./classify").noticeText;
+const od = (over) => Object.assign({ id: "a".repeat(24), order_number: "N1", status: "pending", order_delivery: Object.assign({ status: "arrived", delivery_type: "pickup", arrived_at: "2026-12-11T00:00:00.000+00:00", collected_at: null, returned_at: null, return_order_id: null, name_translations: { "zh-hant": "7-11 取貨付款" } }, over || {}) });
+assert.deepStrictEqual(NO(od(), "pickup_remind"), { kind: "pickup_remind", orderId: "a".repeat(24), orderNumber: "N1", via: "7-11 取貨付款", arrived: "12/11", returned: "" });
+assert.strictEqual(NO(od({ delivery_type: null }), "pickup_remind"), null);              // 門市自取不提醒
+assert.strictEqual(NO(od({ collected_at: "2026-12-12T00:00:00Z" }), "pickup_remind"), null); // 已取
+assert.strictEqual(NO(Object.assign(od(), { status: "cancelled" }), "pickup_remind"), null);
+assert.strictEqual(NO(od({ status: "returned", returned_at: "2026-12-19T00:00:00.000+00:00" }), "overdue_notice").returned, "12/19");
+assert.strictEqual(NO(od({ status: "returned", return_order_id: "x" }), "overdue_notice"), null); // 客人退貨不算逾期未取
+assert.strictEqual(NO(od({ status: "arrived" }), "overdue_notice"), null);
+assert.strictEqual(NT({ kind: "pickup_remind", arrived: "12/11", orderNumber: "N1" }, { templates: { pickup_remind: "已於{到店日}到店" } }).text, "已於12/11到店");
+assert.strictEqual(NT({ kind: "pickup_remind", arrived: "", orderNumber: "N1" }, { templates: { pickup_remind: "已於{到店日}到店" } }).ok, false);
+assert.strictEqual(NT({ kind: "overdue_notice" }, { templates: {} }).why, "範本未設定");
 // 設定一致性：每個類別都有群組、每個範本都有短名
 Object.keys(CATS).forEach((k) => { assert(GROUPS.some((g) => g.cats.indexOf(k) >= 0), "no group: " + k); if (CATS[k].tpl) assert(TEMPLATES[CATS[k].tpl], "no template: " + k); });
 Object.keys(TEMPLATES).forEach((k) => assert(TPL_SHORT[k], "no short name: " + k));
