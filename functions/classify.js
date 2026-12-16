@@ -58,7 +58,7 @@ const TEMPLATES = {
   return_sent:  "客人說已寄回、給寄件單據",
   refund_method: "客人回覆退款方式（購物金／退刷），已登記　可用 {退款方式}",
   bank_ask:     "客人選匯款但還沒給帳戶",
-  bank_recheck: "匯款資料對不上（銀行名稱和代碼不同家、帳號位數不對）：請客人再確認",
+  bank_recheck: "匯款資料對不上（銀行名稱和代碼不同家、帳號位數不對）：請客人再確認　可用 {問題}",
   defect:       "商品瑕疵：先請客人提供照片",
   refund_wait:  "問退款進度：報表上還沒退款",
   refund_done:  "問退款進度：報表上已退款　可用 {退款日期} {退款金額} [匯款] [退刷] [購物金]",
@@ -359,15 +359,16 @@ function bankCheck(text) {
   let m; const r1 = /(?:代碼|代號)\s*[:：]?\s*[（(]?\s*(\d{3})(?!\d)/g; while ((m = r1.exec(t))) add(codes, m[1]);
   const r2 = /[（(]\s*(\d{3})\s*[)）]/g; while ((m = r2.exec(t))) add(codes, m[1]);
   if (names.length && codes.length && !codes.some((c) => names.indexOf(c) >= 0))
-    return { ok: false, why: "銀行名稱和代碼對不上（寫" + BANKS[names[0]][0] + "，代碼是 " + codes[0] + " " + BANKS[codes[0]][0] + "）" };
-  if (!names.length && !codes.length && !/銀行|農會|漁會|合作社|信合社|信用部/.test(t)) return { ok: false, why: "沒寫銀行名稱或代碼" };
+    return { ok: false, why: "銀行名稱和代碼對不上（寫" + BANKS[names[0]][0] + "，代碼是 " + codes[0] + " " + BANKS[codes[0]][0] + "）",
+      ask: "您提供的銀行名稱是「" + BANKS[names[0]][0] + "」，但銀行代碼 " + codes[0] + " 是「" + BANKS[codes[0]][0] + "」" };
+  if (!names.length && !codes.length && !/銀行|農會|漁會|合作社|信合社|信用部/.test(t)) return { ok: false, why: "沒寫銀行名稱或代碼", ask: "沒有看到銀行名稱或銀行代碼" };
   let body = t; codes.forEach((c) => { body = body.replace(new RegExp("(?<![\\d-])" + c + "(?![\\d-])", "g"), " / "); }); // 代碼不要跟帳號黏在一起算
   const runs = (body.match(/\d(?:[ -]?\d){5,}/g) || []).map((x) => x.replace(/\D/g, "")).filter((d) => !/^20\d{15}$/.test(d));
   const post = (names.indexOf("700") >= 0 || codes.indexOf("700") >= 0) && runs.filter((d) => d.length === 7).length >= 2;
   const longest = runs.reduce((a, d) => Math.max(a, d.length), 0);
-  if (!post && longest < 10) return { ok: false, why: longest ? "帳號只有 " + longest + " 碼，不像完整的帳號" : "沒看到帳號" };
-  if (longest > 16) return { ok: false, why: "帳號有 " + longest + " 碼，太長" };
-  return { ok: true, why: "" };
+  if (!post && longest < 10) return longest ? { ok: false, why: "帳號只有 " + longest + " 碼，不像完整的帳號", ask: "銀行帳號只有 " + longest + " 碼，可能不完整" } : { ok: false, why: "沒看到帳號", ask: "沒有看到銀行帳號" };
+  if (longest > 16) return { ok: false, why: "帳號有 " + longest + " 碼，太長", ask: "銀行帳號有 " + longest + " 碼，可能多打了" };
+  return { ok: true, why: "", ask: "" };
 }
 
 // ---------- 退貨退款報表 ----------

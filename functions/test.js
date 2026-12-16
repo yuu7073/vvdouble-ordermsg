@@ -203,6 +203,12 @@ BASE_CATS.forEach((k) => assert(CATS[k], "bad base cat: " + k));
   assert.strictEqual(bc("帳號 123456789012"), false);
   assert.strictEqual(bc("國泰世華(013) 帳號 12345678"), false);
   assert.strictEqual(bc("訂單 20261215192059415 玉山 808 帳號 1234567890123"), true);
+  const ba = C2.bankCheck("台新銀行\n銀行代碼:822\n帳號:20881000123456");
+  assert.ok(/台新/.test(ba.ask) && /822/.test(ba.ask) && /中國信託/.test(ba.ask) && !/2088/.test(ba.ask)); // 回覆不重複客人的帳號
+  assert.ok(/8 碼/.test(C2.bankCheck("國泰世華(013) 帳號 12345678").ask) && !/12345678/.test(C2.bankCheck("國泰世華(013) 帳號 12345678").ask));
+  const rc = plan("bank_check", { live: true, auto: { bank_check: true }, templates: { bank_recheck: "DEAR 您好\n{問題}\n再麻煩您重新提供" } }, { "問題": ba.ask }, "s");
+  assert.ok(rc.mode === "reply" && rc.auto && /銀行代碼 822 是「中國信託」/.test(rc.text) && !/\{/.test(rc.text));
+  assert.strictEqual(plan("bank_check", { templates: { bank_recheck: "DEAR\n{問題}" } }, { "問題": "" }, "s").mode, "human");
   // 取件提醒：已付款才出現帶證件
   const ncfg = { templates: { pickup_remind: "DEAR 您好\n訂單包裹已於{到店日}到店嘍\n[已付款]取件時請記得攜帶身分證件呦\n感謝您❤" } };
   const od = (ps) => ({ id: "a".repeat(24), order_number: "1", status: "confirmed", order_payment: { status: ps }, order_delivery: { delivery_type: "pickup", status: "arrived", arrived_at: "2026-12-13T02:00:00Z", name_translations: { "zh-hant": "7-11" } } });

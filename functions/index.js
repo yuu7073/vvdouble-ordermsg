@@ -12,8 +12,8 @@ const { CATS, TEMPLATES, GROUPS, classify, plan, resolveShip, maskDigits, norm }
 const SHOPLINE_TOKEN = defineSecret("SHOPLINE_TOKEN"); // 與官網批次中心共用
 admin.initializeApp();
 
-const VERSION = "2026-12-16q";
-const RULES_V = 8; // 判斷規則改版時加一：還沒處理的訊息會用新規則重新判一次
+const VERSION = "2026-12-16r";
+const RULES_V = 9; // 判斷規則改版時加一：還沒處理的訊息會用新規則重新判一次
 const SL = "https://open.shopline.io/v1";
 const TOOL = "ordermsg";
 const MAX_AUTO_PER_SCAN = 20;
@@ -207,11 +207,12 @@ async function decide(base, it, cfg, lazyRows, st, text, opt) {
   let cat = base.cat, vars = null, why = "", done = false;
   const oid = it.order_id || it.id;
   const o = opt || {};
-  let bankWhy = "";
-  if (o.full) { if (cat === "refund_info" || cat === "bank_check" || (cat === "return_form" && base.bank)) { const bc = C.bankCheck(text); if (!bc.ok) bankWhy = bc.why; } }
-  else bankWhy = o.bankWhy || "";
+  let bankWhy = "", bankAsk = "";
+  if (o.full) { if (cat === "refund_info" || cat === "bank_check" || (cat === "return_form" && base.bank)) { const bc = C.bankCheck(text); if (!bc.ok) { bankWhy = bc.why; bankAsk = bc.ask || ""; } } }
+  else { bankWhy = o.bankWhy || ""; bankAsk = o.bankAsk || ""; }
   if (cat === "bank_check" && !bankWhy) cat = o.full ? "refund_info" : "bank_check";
   if (bankWhy && cat === "refund_info") cat = "bank_check"; // 對不上的匯款資料不登記，免得助理照著匯
+  if (cat === "bank_check") vars = { "問題": bankAsk }; // 回覆只講哪裡對不上，不重複客人的帳號
   if (cat === "thanks" && ((st && st.thanked) || !norm((cfg.templates || {}).thanks))) cat = "closing"; // 同一張訂單道謝只回一次；沒設定範本就照舊不用回
   if (cat === "ship_time" || cat === "ship_preorder") { const sh = await shipOf(oid); cat = sh.cat; vars = sh.vars || null; why = sh.why || ""; }
   if (cat === "cancel" || cat === "cancel_ok" || cat === "cancel_no" || cat === "cancel_done") {
@@ -229,7 +230,7 @@ async function decide(base, it, cfg, lazyRows, st, text, opt) {
   if (why && !p.why) p.why = why;
   if (cat === "bank_check") p.why = bankWhy || "匯款資料要確認";
   else if (bankWhy && !p.why) p.why = bankWhy;
-  p.bankWhy = bankWhy;
+  p.bankWhy = bankWhy; p.bankAsk = bankAsk;
   p.done = done;
   if (p.mode === "reply" && st && st.lastTpl === p.tpl && Date.now() - (st.lastTplAt || 0) < DUP_WINDOW) {
     p.mode = "human"; p.auto = false; p.text = ""; p.op = ""; p.why = "這張訂單剛回過同一個範本";
@@ -367,7 +368,7 @@ async function runScan(by) {
       }
     }
     out[act]++;
-    await ref.set(Object.assign({ lastMsgId: lm.id, custMsgId: (tr && tr.lastId) || lm.id, under: !fromCustomer, msgAt: lm.created_at || "", cat: p.cat, bank: !!base.bank, bankWhy: p.bankWhy || "", urgent: !!base.urgent, rv: RULES_V, act, rec: rec || (redo && st.rec) || "", at: Date.now(), orderNumber: it.order_number || "" }, keep));
+    await ref.set(Object.assign({ lastMsgId: lm.id, custMsgId: (tr && tr.lastId) || lm.id, under: !fromCustomer, msgAt: lm.created_at || "", cat: p.cat, bank: !!base.bank, bankWhy: p.bankWhy || "", bankAsk: p.bankAsk || "", urgent: !!base.urgent, rv: RULES_V, act, rec: rec || (redo && st.rec) || "", at: Date.now(), orderNumber: it.order_number || "" }, keep));
     if (!redo || act === "sent" || act === "failed") await addLog({ src: "scan", convId: it.id, orderNumber: it.order_number || "", cat: p.cat, act, rec, op, tpl: act === "sent" ? p.tpl : "", msgAt: lm.created_at || "", by: by || "排程", status });
   }
   // 助理在報表勾了「已退款」→ 通知客人
@@ -445,7 +446,7 @@ exports.ordermsg = onRequest(
             }
             const sub = { ship_preorder: "ship_time", cancel_ok: "cancel", cancel_no: "cancel", cancel_done: "cancel", refund_wait: "refund_status", refund_done: "refund_status", bank_ask: "refund_method" };
             if (sub[base.cat]) base = { cat: sub[base.cat], bank: base.bank };
-            const p = done ? plan(base.cat, cfg, null) : await decide(base, it, cfg, lazyRows, st0, text, { full, bankWhy: st ? st.bankWhy || "" : "" });
+            const p = done ? plan(base.cat, cfg, null) : await decide(base, it, cfg, lazyRows, st0, text, { full, bankWhy: st ? st.bankWhy || "" : "", bankAsk: st ? st.bankAsk || "" : "" });
             if (under) { p.auto = false; if (!p.why) p.why = "上面有內部備註"; }
             // 急件：內容本身急（瑕疵、催促、指定日期、語氣不滿），或等超過 48 小時還沒處理
             o.urgent = !done && p.mode !== "skip" && (!!base.urgent || !!(st && st.urgent) || Date.now() - (Date.parse(lm.created_at || "") || Date.now()) > 48 * 3600000);
@@ -509,7 +510,7 @@ exports.ordermsg = onRequest(
           if (!isId(id) || !body.msgId) return res.status(400).json({ error: "對話編號不對" });
           if (C.BASE_CATS.indexOf(to) < 0) return res.status(400).json({ error: "沒有這個類別" });
           const from = String(body.from || "");
-          await db().ref(`/ordermsg/state/${id}`).update({ lastMsgId: String(body.msgId), cat: to, manual: true, bankWhy: "", act: "recat", at: Date.now(), orderNumber: String(body.orderNumber || "") });
+          await db().ref(`/ordermsg/state/${id}`).update({ lastMsgId: String(body.msgId), cat: to, manual: true, bankWhy: "", bankAsk: "", act: "recat", at: Date.now(), orderNumber: String(body.orderNumber || "") });
           await addLog({ src: "manual", convId: id, orderNumber: String(body.orderNumber || ""), cat: to, from, act: "recat", by: user.email, status: 0 });
           return res.json({ ok: true });
         }
