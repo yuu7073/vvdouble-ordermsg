@@ -12,7 +12,7 @@ const { CATS, TEMPLATES, GROUPS, classify, plan, resolveShip, maskDigits, norm }
 const SHOPLINE_TOKEN = defineSecret("SHOPLINE_TOKEN"); // 與官網批次中心共用
 admin.initializeApp();
 
-const VERSION = "2026-12-17b";
+const VERSION = "2026-12-17c";
 const RULES_V = 11; // 判斷規則改版時加一：還沒處理的訊息會用新規則重新判一次
 const SL = "https://open.shopline.io/v1";
 const TOOL = "ordermsg";
@@ -223,6 +223,7 @@ async function decide(base, it, cfg, lazyRows, st, text, opt) {
   if (cat === "bank_check") vars = { "問題": bankAsk }; // 回覆只講哪裡對不上，不重複客人的帳號
   // 39 折以下、貼身衣物：第一次說明不提供退貨；客人再要求（已回過一次）就照一般退貨
   let holdWhy = "";
+  if (cat === "return_no") cat = (st && st.baseCat) || "return_ask"; // 從紀錄讀回來的：用原本的類別重新判斷
   if ((cat === "return_ask" || cat === "return_form") && !(st && st.noReturn)) {
     try {
       const o = await getOrder(oid); const nr = o ? C.nonReturnable(o) : null;
@@ -405,7 +406,7 @@ async function runScan(by) {
       }
     }
     out[act]++;
-    await ref.set(Object.assign({ lastMsgId: lm.id, custMsgId: (tr && tr.lastId) || lm.id, under: !fromCustomer, msgAt: lm.created_at || "", cat: p.cat, bank: !!base.bank, bankWhy: p.bankWhy || "", bankAsk: p.bankAsk || "", urgent: !!base.urgent, rv: RULES_V, act, rec: rec || (redo && st.rec) || "", at: Date.now(), orderNumber: it.order_number || "" }, keep));
+    await ref.set(Object.assign({ lastMsgId: lm.id, custMsgId: (tr && tr.lastId) || lm.id, under: !fromCustomer, msgAt: lm.created_at || "", cat: p.cat, baseCat: base.cat, bank: !!base.bank, bankWhy: p.bankWhy || "", bankAsk: p.bankAsk || "", urgent: !!base.urgent, rv: RULES_V, act, rec: rec || (redo && st.rec) || "", at: Date.now(), orderNumber: it.order_number || "" }, keep));
     if (!redo || act === "sent" || act === "failed") await addLog({ src: "scan", convId: it.id, orderNumber: it.order_number || "", cat: p.cat, act, rec, op, tpl: act === "sent" ? p.tpl : "", msgAt: lm.created_at || "", by: by || "排程", status });
   }
   // 助理在報表勾了「已退款」→ 通知客人
