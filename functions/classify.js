@@ -10,6 +10,7 @@ const CATS = {
   refund_info:   { label: "退款資料", mode: "reply", tpl: "refund_ack" },
   return_form:   { label: "退貨申請", mode: "reply", tpl: "return_guide" },
   return_ask:    { label: "詢問退貨", mode: "reply", tpl: "return_form" },
+  return_no:     { label: "不提供退貨的商品", mode: "reply", tpl: "return_no" },
   return_other:  { label: "退貨後續", mode: "human" },
   return_sent:   { label: "已寄回", mode: "reply", tpl: "return_sent" },
   return_progress: { label: "問退貨包裹進度", mode: "human" },
@@ -49,6 +50,7 @@ const CATS = {
 const TEMPLATES = {
   return_form:  "退貨申請表（請客人提供品項、數量、原因、退款方式）",
   return_guide: "退貨寄回說明",
+  return_no:    "訂單商品都是 39 折以下或貼身衣物：第一次說明不提供退貨（客人再要求就照一般退貨）　可用 {不可退品項}",
   modify:       "訂單無法修改",
   ship_time:    "出貨時間（現貨訂單）　可用 {出貨天數}",
   ship_preorder: "出貨時間（含預購商品的訂單）可用 {預購品項} {預計出貨日}",
@@ -72,12 +74,12 @@ const TEMPLATES = {
 };
 
 // 範本短名（回覆區的快速切換用）
-const TPL_SHORT = { thanks: "不會", bank_recheck: "請確認匯款資料", pickup_remind: "取件提醒", overdue_notice: "逾期未取退回", return_sent: "已寄回收到", refund_method: "退款方式已登記", bank_ask: "請提供匯款帳戶", cancel_done: "訂單已取消", refund_ack: "已收到匯款資料", defect: "瑕疵請提供照片", cancel_ok: "已幫您取消", cancel_no: "已出貨無法取消", return_form: "退貨申請表", return_guide: "寄回說明", modify: "無法修改訂單", ship_time: "現貨出貨", ship_preorder: "預購出貨", refund_wait: "退款處理中", refund_done: "已退款", refund_card: "退刷通知", refund_credit: "購物金通知", refund_bank: "匯款通知" };
+const TPL_SHORT = { return_no: "不提供退貨", thanks: "不會", bank_recheck: "請確認匯款資料", pickup_remind: "取件提醒", overdue_notice: "逾期未取退回", return_sent: "已寄回收到", refund_method: "退款方式已登記", bank_ask: "請提供匯款帳戶", cancel_done: "訂單已取消", refund_ack: "已收到匯款資料", defect: "瑕疵請提供照片", cancel_ok: "已幫您取消", cancel_no: "已出貨無法取消", return_form: "退貨申請表", return_guide: "寄回說明", modify: "無法修改訂單", ship_time: "現貨出貨", ship_preorder: "預購出貨", refund_wait: "退款處理中", refund_done: "已退款", refund_card: "退刷通知", refund_credit: "購物金通知", refund_bank: "匯款通知" };
 
 // 分類群組（畫面左側用）
 const GROUPS = [
   { key: "ship", label: "出貨", cats: ["ship_time", "ship_preorder", "ship_other"] },
-  { key: "return", label: "退貨退款", cats: ["return_ask", "return_form", "return_sent", "return_progress", "return_other", "refund_method", "bank_ask", "refund_info", "bank_check", "refund_status", "refund_wait", "refund_done"] },
+  { key: "return", label: "退貨退款", cats: ["return_ask", "return_no", "return_form", "return_sent", "return_progress", "return_other", "refund_method", "bank_ask", "refund_info", "bank_check", "refund_status", "refund_wait", "refund_done"] },
   { key: "order", label: "訂單異動", cats: ["cancel", "cancel_part", "cancel_ok", "cancel_no", "cancel_done", "modify", "address", "deadline", "price", "invoice"] },
   { key: "product", label: "商品", cats: ["product", "size_q", "defect", "exchange"] },
   { key: "misc", label: "其他", cats: ["multi", "answer", "after_notice", "urge", "member", "english", "image", "other", "thanks", "closing"] },
@@ -257,7 +259,7 @@ function withContext(base, text, prev, hasImage) {
   return base;
 }
 
-const FAMILY = { ship_time: "ship", ship_other: "ship", return_ask: "return", return_form: "return", return_sent: "return", return_other: "return", return_progress: "return",
+const FAMILY = { ship_time: "ship", ship_other: "ship", return_ask: "return", return_no: "return", return_form: "return", return_sent: "return", return_other: "return", return_progress: "return",
   refund_info: "return", refund_method: "return", refund_status: "refund", cancel: "cancel", modify: "modify", product: "product", defect: "defect", other: "other" };
 
 // 一次客人發話（可能連續留了好幾則）→ 類別
@@ -408,6 +410,23 @@ function sheetRow(arr, rowNumber) {
     refunded: a[7] === true || /^true$/i.test(t(7)), refundDate: day(a[8]), notified: t(9), note: t(10), orderId: t(11), msgId: t(12) };
 }
 
+// 不提供退貨的商品：限時促銷價 39 折以下（含），或品名看得出是貼身衣物
+//   訂單上「price」是原價、「item_price」是實際售價；門市手動單（CustomProduct）和加購品看不出原價，不判斷折數
+const INTIMATE = /內衣|內著|內褲|胸罩|bra\b|bra\s*top|bratop|安全褲/i;
+const dollars = (m) => (m && typeof m === "object" ? Number(m.dollars != null ? m.dollars : (m.cents || 0) / 100) : Number(m) || 0);
+function nonReturnable(order) {
+  const items = ((order || {}).subtotal_items || []).filter((it) => it && Number(it.quantity || 1) > 0);
+  const list = [];
+  items.forEach((it) => {
+    const title = norm(((it.title_translations || {})["zh-hant"]) || it.title || "");
+    const price = dollars(it.price), paid = dollars(it.item_price);
+    const cheap = it.item_type === "Product" && price > 0 && paid > 0 && paid <= price * 0.39 + 0.5;
+    const intimate = INTIMATE.test(title);
+    if (cheap || intimate) list.push({ title, why: cheap ? "39折以下" : "貼身衣物" });
+  });
+  return { list, all: items.length > 0 && list.length === items.length };
+}
+
 // 客人問退款進度：查報表
 function refundLookup(rows, orderNumber) {
   const mine = (rows || []).filter((r) => r.orderNumber && r.orderNumber === String(orderNumber || ""));
@@ -456,4 +475,4 @@ function plan(cat, cfg, vars, seed) {
 // 客服可以手動改成的類別（工具自己會再細分現貨／預購、可取消／已出貨…）
 const BASE_CATS = ["ship_time", "ship_other", "return_ask", "return_form", "return_sent", "refund_method", "return_other", "refund_status", "refund_info", "cancel", "cancel_part", "modify", "address", "deadline", "price", "invoice", "product", "size_q", "defect", "exchange", "answer", "after_notice", "urge", "member", "english", "image", "other", "thanks", "closing"];
 
-module.exports = { CATS, TEMPLATES, TPL_SHORT, GROUPS, METHOD_TPL, BASE_CATS, NOTICE_LABEL, isUrgent, noticeOf, noticeText, mdTaipei, classify, classifyTurn, withContext, pickRefundMethod, plan, resolveShip, resolveCancel, parseReturn, sheetRow, refundLookup, pendingNotices, noticePlan, fill, vary, listOf, bankCheck, half, hasTagLine, LINE_TAGS, maskDigits, norm };
+module.exports = { CATS, TEMPLATES, TPL_SHORT, GROUPS, METHOD_TPL, BASE_CATS, NOTICE_LABEL, isUrgent, noticeOf, noticeText, mdTaipei, classify, classifyTurn, withContext, pickRefundMethod, plan, resolveShip, resolveCancel, parseReturn, sheetRow, refundLookup, nonReturnable, pendingNotices, noticePlan, fill, vary, listOf, bankCheck, half, hasTagLine, LINE_TAGS, maskDigits, norm };

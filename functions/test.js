@@ -216,6 +216,16 @@ BASE_CATS.forEach((k) => assert(CATS[k], "bad base cat: " + k));
   assert.strictEqual(C2.bankCheck("台新銀行（８２２）２０８８１０００１２３４５６").ok, false);
   assert.ok(!/２０８８/.test(maskDigits("帳號２０８８１０００１２３４５６")) && /●●●●456/.test(maskDigits("帳號２０８８１０００１２３４５６")));
   for (let i = 0; i < 30; i++) { const t = plan("defect", { openers: ["DEAR", "DEAR 您好"], closers: ["謝謝您❤️"], templates: { defect: "DEAR 您好 很抱歉\n不好意思造成您困擾" } }, null, "d" + i).text; assert.ok(/困擾$/.test(t), t); }
+  // 不提供退貨的商品：39 折以下（限時促銷價）、貼身衣物
+  const li = (t, price, paid, type) => ({ title_translations: { "zh-hant": t }, price: { dollars: price }, item_price: { dollars: paid }, item_type: type || "Product", quantity: 1 });
+  let nr = C2.nonReturnable({ subtotal_items: [li("拼接袖雪紡長洋裝-黑色", 990, 99), li("渲光上衣-粉色", 799, 99)] });
+  assert.ok(nr.all && nr.list.length === 2 && nr.list[0].why === "39折以下");
+  nr = C2.nonReturnable({ subtotal_items: [li("梨花霧短褲", 890, 560), li("大尺碼心形小桃領牛奶絲內著(可調肩)-白色", 390, 390)] });
+  assert.ok(!nr.all && nr.list.length === 1 && nr.list[0].why === "貼身衣物");
+  nr = C2.nonReturnable({ subtotal_items: [li("心事繞了一圈胸前蝴蝶結彈力長袖上衣", 490, 490), li("溫暖輪廓蓄熱親膚絨感平口背心", 590, 590), li("長裙", 1000, 390)] });
+  assert.ok(nr.list.length === 1 && nr.list[0].title === "長裙"); // 「胸前」「背心」不算；剛好 39 折算
+  assert.strictEqual(C2.nonReturnable({ subtotal_items: [li("長裙", 1000, 400), li("26AU 門市單", 600, 100, "CustomProduct")] }).list.length, 0);
+  ["《獨家自訂》大辣加辣後頸綁帶動感舒適BRA TOP-綠色", "超彈透氣耐磨防捲邊安全褲-黑色", "藏進日常裡無痕包覆彈力平口內衣-黑色"].forEach((t) => assert.strictEqual(C2.nonReturnable({ subtotal_items: [li(t, 290, 290)] }).list.length, 1, t));
   // 取件提醒：已付款才出現帶證件
   const ncfg = { templates: { pickup_remind: "DEAR 您好\n訂單包裹已於{到店日}到店嘍\n[已付款]取件時請記得攜帶身分證件呦\n感謝您❤" } };
   const od = (ps) => ({ id: "a".repeat(24), order_number: "1", status: "confirmed", order_payment: { status: ps }, order_delivery: { delivery_type: "pickup", status: "arrived", arrived_at: "2026-12-13T02:00:00Z", name_translations: { "zh-hant": "7-11" } } });

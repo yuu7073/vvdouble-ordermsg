@@ -12,8 +12,8 @@ const { CATS, TEMPLATES, GROUPS, classify, plan, resolveShip, maskDigits, norm }
 const SHOPLINE_TOKEN = defineSecret("SHOPLINE_TOKEN"); // 與官網批次中心共用
 admin.initializeApp();
 
-const VERSION = "2026-12-17a";
-const RULES_V = 10; // 判斷規則改版時加一：還沒處理的訊息會用新規則重新判一次
+const VERSION = "2026-12-17b";
+const RULES_V = 11; // 判斷規則改版時加一：還沒處理的訊息會用新規則重新判一次
 const SL = "https://open.shopline.io/v1";
 const TOOL = "ordermsg";
 const MAX_AUTO_PER_SCAN = 20;
@@ -221,6 +221,17 @@ async function decide(base, it, cfg, lazyRows, st, text, opt) {
   if (cat === "bank_check" && !bankWhy) cat = o.full ? "refund_info" : "bank_check";
   if (bankWhy && cat === "refund_info") cat = "bank_check"; // 對不上的匯款資料不登記，免得助理照著匯
   if (cat === "bank_check") vars = { "問題": bankAsk }; // 回覆只講哪裡對不上，不重複客人的帳號
+  // 39 折以下、貼身衣物：第一次說明不提供退貨；客人再要求（已回過一次）就照一般退貨
+  let holdWhy = "";
+  if ((cat === "return_ask" || cat === "return_form") && !(st && st.noReturn)) {
+    try {
+      const o = await getOrder(oid); const nr = o ? C.nonReturnable(o) : null;
+      if (nr && nr.list.length) {
+        if (nr.all) { cat = "return_no"; vars = { "不可退品項": nr.list.map((x) => x.title).join("\n") }; }
+        else holdWhy = "訂單裡有不提供退貨的商品：" + nr.list.map((x) => x.title + "（" + x.why + "）").join("、") + "；看客人要退哪件";
+      }
+    } catch (e) { holdWhy = "訂單讀取失敗，沒辦法確認商品能不能退"; }
+  }
   if (cat === "thanks" && ((st && st.thanked) || !norm((cfg.templates || {}).thanks))) cat = "closing"; // 同一張訂單道謝只回一次；沒設定範本就照舊不用回
   if (cat === "ship_time" || cat === "ship_preorder") { const sh = await shipOf(oid); cat = sh.cat; vars = sh.vars || null; why = sh.why || ""; }
   if (cat === "cancel" || cat === "cancel_ok" || cat === "cancel_no" || cat === "cancel_done") {
@@ -239,6 +250,7 @@ async function decide(base, it, cfg, lazyRows, st, text, opt) {
   if (cat === "bank_check") p.why = bankWhy || "匯款資料要確認";
   else if (bankWhy && !p.why) p.why = bankWhy;
   p.bankWhy = bankWhy; p.bankAsk = bankAsk;
+  if (holdWhy) { p.auto = false; p.why = holdWhy; } // 有範本也先給客服看
   if (cat === "return_form" && bankWhy && p.mode === "reply") {
     const rc = recheckTail(cfg, bankAsk);
     if (rc) p.text = p.text + "\n\n" + rc; else { p.auto = false; } // 沒有「請客人再確認」的範本就不自動送，讓客服看
@@ -345,6 +357,7 @@ async function runScan(by) {
     const ref = db().ref(`/ordermsg/state/${it.id}`);
     const keep = st && st.lastTpl ? { lastTpl: st.lastTpl, lastTplAt: st.lastTplAt || 0 } : {};
     if (st && st.thanked) keep.thanked = true;
+    if (st && st.noReturn) keep.noReturn = true;
     const fromCustomer = lm.sender_type === "User";
     const oid = it.order_id || it.id;
     if (!fromCustomer && threadBudget <= 0) continue; // 這輪看不完，下一輪再看
@@ -388,7 +401,7 @@ async function runScan(by) {
       if (go) {
         const r = await sendOrderMessage(oid, p.text);
         status = r.status; act = r.ok ? "sent" : "failed";
-        if (r.ok) { keep.lastTpl = p.tpl; keep.lastTplAt = Date.now(); if (p.tpl === "thanks") keep.thanked = true; }
+        if (r.ok) { keep.lastTpl = p.tpl; keep.lastTplAt = Date.now(); if (p.tpl === "thanks") keep.thanked = true; if (p.tpl === "return_no") keep.noReturn = true; }
       }
     }
     out[act]++;
@@ -523,7 +536,7 @@ exports.ordermsg = onRequest(
           }
           const r = await sendOrderMessage(orderId, text);
           await addLog(Object.assign({}, meta, { act: r.ok ? "sent" : "failed", status: r.status }));
-          if (r.ok) await db().ref(`/ordermsg/state/${orderId}`).update(Object.assign({ act: "sent", at: Date.now() }, body.msgId ? { lastMsgId: String(body.msgId) } : {}, tpl ? { lastTpl: tpl, lastTplAt: Date.now() } : {}, tpl === "thanks" ? { thanked: true } : {}));
+          if (r.ok) await db().ref(`/ordermsg/state/${orderId}`).update(Object.assign({ act: "sent", at: Date.now() }, body.msgId ? { lastMsgId: String(body.msgId) } : {}, tpl ? { lastTpl: tpl, lastTplAt: Date.now() } : {}, tpl === "thanks" ? { thanked: true } : {}, tpl === "return_no" ? { noReturn: true } : {}));
           if (!r.ok) return res.status(502).json({ error: (op ? "訂單已取消，但回覆沒有送出（" : "Shopline 沒有收下這則回覆（") + r.status + "）", detail: r.detail });
           return res.json({ ok: true, id: r.id, cancelled: !!op });
         }
