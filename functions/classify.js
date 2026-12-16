@@ -5,6 +5,7 @@
 //   mode: reply 用範本回覆｜human 轉人工｜skip 不用回
 const CATS = {
   closing:       { label: "收尾", mode: "skip" },
+  thanks:        { label: "道謝", mode: "reply", tpl: "thanks" },
   image:         { label: "圖片", mode: "human" },
   refund_info:   { label: "退款資料", mode: "reply", tpl: "refund_ack" },
   return_form:   { label: "退貨申請", mode: "reply", tpl: "return_guide" },
@@ -14,6 +15,7 @@ const CATS = {
   return_progress: { label: "問退貨包裹進度", mode: "human" },
   refund_method: { label: "回覆退款方式", mode: "reply", tpl: "refund_method" },
   bank_ask:      { label: "選匯款・還沒給帳戶", mode: "reply", tpl: "bank_ask" },
+  bank_check:    { label: "匯款資料要確認", mode: "reply", tpl: "bank_recheck" },
   multi:         { label: "一次問好幾件事", mode: "human" },
   answer:        { label: "回覆客服的提問", mode: "human" },
   after_notice:  { label: "通知後的回覆", mode: "human" },
@@ -47,7 +49,7 @@ const TEMPLATES = {
   return_form:  "退貨申請表（請客人提供品項、數量、原因、退款方式）",
   return_guide: "退貨寄回說明",
   modify:       "訂單無法修改",
-  ship_time:    "出貨時間（現貨訂單）",
+  ship_time:    "出貨時間（現貨訂單）　可用 {出貨天數}",
   ship_preorder: "出貨時間（含預購商品的訂單）可用 {預購品項} {預計出貨日}",
   cancel_ok:    "取消訂單：還沒出貨、未付款，工具會先取消訂單再回這則",
   cancel_no:    "取消訂單：已出貨無法取消　可用 {訂單編號}",
@@ -56,26 +58,28 @@ const TEMPLATES = {
   return_sent:  "客人說已寄回、給寄件單據",
   refund_method: "客人回覆退款方式（購物金／退刷），已登記　可用 {退款方式}",
   bank_ask:     "客人選匯款但還沒給帳戶",
+  bank_recheck: "匯款資料對不上（銀行名稱和代碼不同家、帳號位數不對）：請客人再確認",
   defect:       "商品瑕疵：先請客人提供照片",
   refund_wait:  "問退款進度：報表上還沒退款",
-  refund_done:  "問退款進度：報表上已退款　可用 {退款日期} {退款方式} {退款金額}",
+  refund_done:  "問退款進度：報表上已退款　可用 {退款日期} {退款金額} [匯款] [退刷] [購物金]",
   refund_card:  "退款完成通知：退刷　可用 {退款金額} {退款日期}",
   refund_credit: "退款完成通知：購物金　可用 {退款金額} {退款日期}",
   refund_bank:  "退款完成通知：匯款　可用 {退款金額} {退款日期}",
-  pickup_remind: "取件提醒：超商到店後還沒取　可用 {到店日}",
+  pickup_remind: "取件提醒：超商到店後還沒取　可用 {到店日} [已付款] [貨到付款]",
   overdue_notice: "逾期未取：包裹已退回",
+  thanks:       "客人道謝（同一張訂單只回一次）",
 };
 
 // 範本短名（回覆區的快速切換用）
-const TPL_SHORT = { pickup_remind: "取件提醒", overdue_notice: "逾期未取退回", return_sent: "已寄回收到", refund_method: "退款方式已登記", bank_ask: "請提供匯款帳戶", cancel_done: "訂單已取消", refund_ack: "已收到匯款資料", defect: "瑕疵請提供照片", cancel_ok: "已幫您取消", cancel_no: "已出貨無法取消", return_form: "退貨申請表", return_guide: "寄回說明", modify: "無法修改訂單", ship_time: "現貨出貨", ship_preorder: "預購出貨", refund_wait: "退款處理中", refund_done: "已退款", refund_card: "退刷通知", refund_credit: "購物金通知", refund_bank: "匯款通知" };
+const TPL_SHORT = { thanks: "不會", bank_recheck: "請確認匯款資料", pickup_remind: "取件提醒", overdue_notice: "逾期未取退回", return_sent: "已寄回收到", refund_method: "退款方式已登記", bank_ask: "請提供匯款帳戶", cancel_done: "訂單已取消", refund_ack: "已收到匯款資料", defect: "瑕疵請提供照片", cancel_ok: "已幫您取消", cancel_no: "已出貨無法取消", return_form: "退貨申請表", return_guide: "寄回說明", modify: "無法修改訂單", ship_time: "現貨出貨", ship_preorder: "預購出貨", refund_wait: "退款處理中", refund_done: "已退款", refund_card: "退刷通知", refund_credit: "購物金通知", refund_bank: "匯款通知" };
 
 // 分類群組（畫面左側用）
 const GROUPS = [
   { key: "ship", label: "出貨", cats: ["ship_time", "ship_preorder", "ship_other"] },
-  { key: "return", label: "退貨退款", cats: ["return_ask", "return_form", "return_sent", "return_progress", "return_other", "refund_method", "bank_ask", "refund_info", "refund_status", "refund_wait", "refund_done"] },
+  { key: "return", label: "退貨退款", cats: ["return_ask", "return_form", "return_sent", "return_progress", "return_other", "refund_method", "bank_ask", "refund_info", "bank_check", "refund_status", "refund_wait", "refund_done"] },
   { key: "order", label: "訂單異動", cats: ["cancel", "cancel_ok", "cancel_no", "cancel_done", "modify", "address", "deadline", "price", "invoice"] },
   { key: "product", label: "商品", cats: ["product", "size_q", "defect", "exchange"] },
-  { key: "misc", label: "其他", cats: ["multi", "answer", "after_notice", "urge", "member", "english", "image", "other", "closing"] },
+  { key: "misc", label: "其他", cats: ["multi", "answer", "after_notice", "urge", "member", "english", "image", "other", "thanks", "closing"] },
 ];
 const METHOD_TPL = { "退刷": "refund_card", "購物金": "refund_credit", "匯款": "refund_bank" };
 
@@ -120,7 +124,7 @@ function classify(msg) {
   const bare = t.replace(/[\p{Extended_Pictographic}\p{Emoji_Modifier}\u200d\ufe0f]/gu, "").replace(/[\s~～!！。.,，、…><3^_]+/gu, "");
   if (bare.length <= 14 && !hasQuestion(t) &&
       /^(好|ok|OK|Ok|嗯|恩|謝謝|感謝|感恩|了解|瞭解|收到|知道了|沒問題|麻煩|辛苦|有的|有收到|已收到|是的)/.test(bare) &&
-      !/取消|退貨|退款|換|改|錯|少|沒收到|沒有收到|還沒|不是|不對/.test(bare)) return { cat: "closing" };
+      !/取消|退貨|退款|換|改|錯|少|沒收到|沒有收到|還沒|不是|不對/.test(bare)) return { cat: /謝|感恩|thank/i.test(bare) ? "thanks" : "closing" };
 
   // 4) 問退貨／退款處理到哪了 → 退款進度
   if (/(?:退款|退刷|退貨).{0,10}(?:完成|好了|處理好|進度|了嗎|了沒|收到了)/.test(t) && hasQuestion(t)) return { cat: "refund_status" };
@@ -230,14 +234,14 @@ function withContext(base, text, prev, hasImage) {
   const SENT = /已.{0,6}寄回|已寄出|寄件了|寄出了|已經寄|寄回了|寄回囉|寄出去了|已前往.{0,6}(?:退件|寄件|寄回)|已完成寄件|已寄.{0,3}交貨便|寄件(?:收據|單據|編號|代碼|明細)|繳款證明|交貨便(?:代碼|單號)/;
   const prevAsks = /[?？]|嗎|呢/.test(String(prev).slice(-40));
   // 客服上一句是在問客人問題，客人回「好」「可以」不是客套，是要接著處理的答覆
-  if (c === "closing" && prevAsks) return { cat: "answer" };
+  if ((c === "closing" || c === "thanks") && prevAsks) return { cat: "answer" };
   // 客人說「已寄出」會先被當成問出貨，其實是退貨寄回
   if ((c === "ship_time" || c === "ship_other") && !q && SENT.test(t)) return { cat: "return_sent" };
   const PROG = /(?:收到|處理到|處理好).{0,6}(?:包裹|退貨)|(?:包裹|退貨).{0,8}(?:收到|處理)/;
   if ((c === "ship_other" || c === "ship_time") && q && PROG.test(t)) return { cat: "return_progress" };
   // 「購物金」會先被當成金額問題；如果是在回答退款方式，就算退款方式
   if (c === "price" && !q && t.length <= 30 && pickRefundMethod(t) && (/購物金還是|退款款項|退款方式/.test(prev) || /退款|退費|退回|幫我退|我要退|想退/.test(t))) return { cat: "refund_method" };
-  if (c !== "other" && c !== "closing" && c !== "return_other" && c !== "image") return base;
+  if (c !== "other" && c !== "closing" && c !== "thanks" && c !== "return_other" && c !== "image") return base;
   const askedMethod = /購物金還是|退款款項|退款方式/.test(prev);
   const sentGuide = /交貨便|寄回|美禎/.test(prev);
   if (!q && t.length <= 30 && pickRefundMethod(t) && (askedMethod || /退款|退費|退回|幫我退|我要退|想退/.test(t))) return { cat: "refund_method" };
@@ -269,7 +273,7 @@ function classifyTurn(turn) {
   const kinds = [];
   texts.forEach((t) => {
     const c = withContext(classify({ type: "text", text: t }), t, prev, false).cat;
-    if (c === "closing" || c === "image") return;
+    if (c === "closing" || c === "thanks" || c === "image") return;
     if (c === "other" && !(hasQuestion(t) || t.length >= 15)) return;
     const f = FAMILY[c] || c;
     if (kinds.indexOf(f) < 0) kinds.push(f);
@@ -290,19 +294,80 @@ function noticeOf(order, kind) {
   if (kind === "pickup_remind") { if (d.status !== "arrived" || o.status === "cancelled" || o.status === "removed") return null; }
   else if (kind === "overdue_notice") { if ((d.status !== "returned" && d.status !== "returning") || d.return_order_id) return null; }
   else return null;
-  return { kind, orderId: String(o.id), orderNumber: String(o.order_number || ""), via: norm((d.name_translations || {})["zh-hant"] || ""), arrived: mdTaipei(d.arrived_at), returned: mdTaipei(d.returned_at) };
+  return { kind, orderId: String(o.id), orderNumber: String(o.order_number || ""), via: norm((d.name_translations || {})["zh-hant"] || ""), paid: (o.order_payment || {}).status === "completed", arrived: mdTaipei(d.arrived_at), returned: mdTaipei(d.returned_at) };
 }
 function noticeText(c, cfg) {
   const text = norm(((cfg || {}).templates || {})[c.kind]);
   if (!text) return { ok: false, why: "範本未設定" };
   if (/\{到店日\}/.test(text) && !c.arrived) return { ok: false, why: "沒有到店日" };
-  const out = fill(text, { "到店日": c.arrived, "訂單編號": c.orderNumber });
+  const out = fill(text, { "到店日": c.arrived, "訂單編號": c.orderNumber, "付款": c.paid ? "已付款" : "貨到付款" });
   if (/\{[^{}]+\}/.test(out)) return { ok: false, why: "範本有沒填到的欄位" };
-  return { ok: true, text: out };
+  return { ok: true, text: vary(out, cfg, c.kind, c.orderId) };
 }
 
+// 範本裡「[匯款]」「[已付款]」這種開頭的行：符合才留下（方括號拿掉），不符合整行不出現
+const LINE_TAGS = ["匯款", "退刷", "購物金", "已付款", "貨到付款"];
+const tagOf = (line) => { const m = String(line).match(/^\s*\[([^\[\]]+)\]\s?(.*)$/); return m && LINE_TAGS.indexOf(m[1]) >= 0 ? m : null; };
+const hasTagLine = (text) => norm(text).split("\n").some((l) => !!tagOf(l));
 function fill(text, vars) {
-  return String(text || "").replace(/\{([^{}]+)\}/g, (m, k) => (vars && vars[k] != null ? String(vars[k]) : m));
+  const v = vars || {};
+  const on = [v["退款方式"], v["付款"]].filter(Boolean);
+  return String(text || "").split("\n").map((l) => { const m = tagOf(l); return !m ? l : on.indexOf(m[1]) >= 0 ? m[2] : null; }).filter((l) => l !== null).join("\n")
+    .replace(/\{([^{}]+)\}/g, (m, k) => (v[k] != null ? String(v[k]) : m));
+}
+
+// 開頭、結尾輪替：同一個範本每次稍微不一樣。同一則訊息（seed 相同）結果固定，畫面看到的就是會送出的
+const INFO_TPL = ["return_guide", "refund_ack", "refund_method", "return_sent"]; // 客人剛提供資料的回覆，才會用「感謝您的回覆」這類結尾
+const NO_VARY = ["thanks"];
+const listOf = (v) => (Array.isArray(v) ? v : String(v || "").split("\n")).map((x) => norm(x)).filter(Boolean).slice(0, 8);
+function hash(s) { let h = 2166136261; for (const ch of String(s)) { h ^= ch.codePointAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
+function vary(text, cfg, tpl, seed) {
+  let out = norm(text);
+  if (!out || NO_VARY.indexOf(tpl) >= 0) return out;
+  const ops = listOf((cfg || {}).openers), cls = listOf((cfg || {}).closers);
+  const h = hash(String(seed || "") + "|" + String(tpl || ""));
+  if (ops.length >= 2) {
+    const cur = ops.slice().sort((a, b) => b.length - a.length).find((o) => out.indexOf(o) === 0 && (out.length === o.length || /\s/.test(out.charAt(o.length))));
+    if (cur) out = ops[h % ops.length] + out.slice(cur.length);
+  }
+  const pool = cls.filter((c) => !/回覆/.test(c) || INFO_TPL.indexOf(tpl) >= 0);
+  if (pool.length) {
+    const lines = out.split("\n"), last = lines[lines.length - 1].trim(), k = h >>> 8;
+    if (cls.indexOf(last) >= 0) { lines[lines.length - 1] = pool[k % pool.length]; out = lines.join("\n"); }
+    else if (!/謝|感恩|麻煩了|[:：]$/.test(last)) { const i = k % (pool.length + 1); if (i) out += "\n" + pool[i - 1]; }
+  }
+  return out;
+}
+
+// 匯款資料檢查：銀行名稱和代碼是不是同一家、帳號位數像不像
+const BANKS = { "004": ["臺灣銀行", "台灣銀行", "臺銀", "台銀"], "005": ["土地銀行", "土銀"], "006": ["合作金庫", "合庫"], "007": ["第一銀行", "第一商銀", "一銀"], "008": ["華南"], "009": ["彰化銀行", "彰化商銀", "彰銀"],
+  "011": ["上海商", "上海銀行"], "012": ["富邦", "北富銀"], "013": ["國泰", "世華"], "016": ["高雄銀行"], "017": ["兆豐"], "048": ["王道"], "050": ["臺灣企銀", "台灣企銀", "中小企業銀行", "中小企銀", "臺企銀", "台企銀"],
+  "052": ["渣打"], "053": ["台中銀行", "臺中銀行", "台中商銀", "臺中商銀"], "054": ["京城"], "081": ["滙豐", "匯豐", "HSBC"], "101": ["瑞興"], "102": ["華泰"], "103": ["新光"], "108": ["陽信"], "118": ["板信"], "147": ["三信"],
+  "700": ["郵局", "郵政"], "803": ["聯邦"], "805": ["遠東"], "806": ["元大"], "807": ["永豐"], "808": ["玉山"], "809": ["凱基"], "810": ["星展"], "812": ["台新", "臺新", "Richart"], "816": ["安泰"],
+  "822": ["中國信託", "中國信托", "中信"], "823": ["將來銀行"], "824": ["連線銀行", "連線商銀", "LINE Bank", "LINEBank"], "826": ["樂天"] };
+function bankCheck(text) {
+  const t = norm(text), low = t.toLowerCase();
+  const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const names = [], codes = [];
+  const add = (arr, c) => { if (BANKS[c] && arr.indexOf(c) < 0) arr.push(c); };
+  Object.keys(BANKS).forEach((code) => BANKS[code].forEach((a) => {
+    if (low.indexOf(a.toLowerCase()) < 0) return;
+    add(names, code);
+    const near = new RegExp("(?:" + esc(a) + "[^\\d\\n]{0,6}(?<!\\d)(\\d{3})(?![\\d-])|(?<![\\d-])(\\d{3})(?!\\d)\\s*" + esc(a) + ")", "gi");
+    let m; while ((m = near.exec(t))) add(codes, m[1] || m[2]);
+  }));
+  let m; const r1 = /(?:代碼|代號)\s*[:：]?\s*[（(]?\s*(\d{3})(?!\d)/g; while ((m = r1.exec(t))) add(codes, m[1]);
+  const r2 = /[（(]\s*(\d{3})\s*[)）]/g; while ((m = r2.exec(t))) add(codes, m[1]);
+  if (names.length && codes.length && !codes.some((c) => names.indexOf(c) >= 0))
+    return { ok: false, why: "銀行名稱和代碼對不上（寫" + BANKS[names[0]][0] + "，代碼是 " + codes[0] + " " + BANKS[codes[0]][0] + "）" };
+  if (!names.length && !codes.length && !/銀行|農會|漁會|合作社|信合社|信用部/.test(t)) return { ok: false, why: "沒寫銀行名稱或代碼" };
+  let body = t; codes.forEach((c) => { body = body.replace(new RegExp("(?<![\\d-])" + c + "(?![\\d-])", "g"), " / "); }); // 代碼不要跟帳號黏在一起算
+  const runs = (body.match(/\d(?:[ -]?\d){5,}/g) || []).map((x) => x.replace(/\D/g, "")).filter((d) => !/^20\d{15}$/.test(d));
+  const post = (names.indexOf("700") >= 0 || codes.indexOf("700") >= 0) && runs.filter((d) => d.length === 7).length >= 2;
+  const longest = runs.reduce((a, d) => Math.max(a, d.length), 0);
+  if (!post && longest < 10) return { ok: false, why: longest ? "帳號只有 " + longest + " 碼，不像完整的帳號" : "沒看到帳號" };
+  if (longest > 16) return { ok: false, why: "帳號有 " + longest + " 碼，太長" };
+  return { ok: true, why: "" };
 }
 
 // ---------- 退貨退款報表 ----------
@@ -359,27 +424,30 @@ function noticePlan(r, cfg) {
   if (!/^[a-f0-9]{24}$/.test(r.orderId)) return { ok: false, why: "這列不是工具登記的，沒有訂單ID" };
   const text = norm(((cfg || {}).templates || {})[tpl]);
   if (!text) return { ok: false, why: "範本未設定" };
-  const out = fill(text, { "退款金額": r.amount, "退款日期": r.refundDate });
+  const out = fill(text, { "退款金額": r.amount, "退款日期": r.refundDate, "退款方式": r.method });
   if (/\{[^{}]+\}/.test(out) || (/退款金額/.test(text) && !r.amount)) return { ok: false, why: "金額或日期沒填" };
-  return { ok: true, text: out, tpl };
+  return { ok: true, text: vary(out, cfg, tpl, r.orderId + "|" + r.row), tpl };
 }
 
+const k2why = (gv, text) => (text.indexOf("{出貨天數}") >= 0 && !gv["出貨天數"] ? "還沒設定出貨天數" : "報表上這個欄位還沒填");
 // 依設定決定這一則要怎麼處理
 //   cfg = { live, auto:{cat:bool}, templates:{key:text} }
-function plan(cat, cfg, vars) {
+function plan(cat, cfg, vars, seed) {
   const c = CATS[cat] || CATS.other;
   const out = { cat, label: c.label, mode: c.mode, tpl: c.tpl || "", op: c.op || "", text: "", auto: false, why: "" };
   if (c.mode !== "reply") return out;
   const text = norm(((cfg || {}).templates || {})[c.tpl]);
   if (!text) { out.mode = "human"; out.why = "範本未設定"; return out; }
-  out.text = fill(text, vars);
-  if (vars && Object.keys(vars).some((k) => text.indexOf("{" + k + "}") >= 0 && !vars[k])) { out.mode = "human"; out.why = "報表上這個欄位還沒填"; out.text = ""; return out; }
+  const gv = Object.assign({ "出貨天數": (cfg || {}).shipDays || "" }, vars || {});
+  out.text = fill(text, gv);
+  if (Object.keys(gv).some((k) => text.indexOf("{" + k + "}") >= 0 && !gv[k])) { out.mode = "human"; out.why = k2why(gv, text); out.text = ""; return out; }
   if (/\{[^{}]+\}/.test(out.text)) { out.mode = "human"; out.why = "範本有沒填到的欄位"; out.text = ""; return out; }
+  out.text = vary(out.text, cfg, c.tpl, seed);
   out.auto = !!((cfg || {}).live && ((cfg || {}).auto || {})[cat]);
   return out;
 }
 
 // 客服可以手動改成的類別（工具自己會再細分現貨／預購、可取消／已出貨…）
-const BASE_CATS = ["ship_time", "ship_other", "return_ask", "return_form", "return_sent", "refund_method", "return_other", "refund_status", "refund_info", "cancel", "modify", "address", "deadline", "price", "invoice", "product", "size_q", "defect", "exchange", "answer", "after_notice", "urge", "member", "english", "image", "other", "closing"];
+const BASE_CATS = ["ship_time", "ship_other", "return_ask", "return_form", "return_sent", "refund_method", "return_other", "refund_status", "refund_info", "cancel", "modify", "address", "deadline", "price", "invoice", "product", "size_q", "defect", "exchange", "answer", "after_notice", "urge", "member", "english", "image", "other", "thanks", "closing"];
 
-module.exports = { CATS, TEMPLATES, TPL_SHORT, GROUPS, METHOD_TPL, BASE_CATS, NOTICE_LABEL, isUrgent, noticeOf, noticeText, mdTaipei, classify, classifyTurn, withContext, pickRefundMethod, plan, resolveShip, resolveCancel, parseReturn, sheetRow, refundLookup, pendingNotices, noticePlan, fill, maskDigits, norm };
+module.exports = { CATS, TEMPLATES, TPL_SHORT, GROUPS, METHOD_TPL, BASE_CATS, NOTICE_LABEL, isUrgent, noticeOf, noticeText, mdTaipei, classify, classifyTurn, withContext, pickRefundMethod, plan, resolveShip, resolveCancel, parseReturn, sheetRow, refundLookup, pendingNotices, noticePlan, fill, vary, listOf, bankCheck, hasTagLine, LINE_TAGS, maskDigits, norm };

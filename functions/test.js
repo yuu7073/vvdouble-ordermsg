@@ -1,6 +1,7 @@
 // 分類規則的單元測試（範例都是自己寫的句子，不放真實客人訊息）
 const assert = require("assert");
 const { classify, plan, resolveShip, resolveCancel, CATS, BASE_CATS, GROUPS, TEMPLATES, TPL_SHORT, parseReturn, sheetRow, refundLookup, pendingNotices, noticePlan, fill, maskDigits } = require("./classify");
+const C2 = require("./classify");
 const cases = [
   ["先不取消好了，可以幫我併單嗎", "modify"],
   ["幫我取消，我重下單", "cancel"],
@@ -13,7 +14,9 @@ const cases = [
   ["這件還可以預購嗎", "product"],
   ["退貨款式名稱：測試上衣-黑色\n數量：1\n原因：尺寸太大\n退款方式：信用卡刷退", "return_form"],
   ["想詢問取消會員折扣是什麼意思", "price"],
-  ["謝謝您", "closing"],
+  ["謝謝您", "thanks"],
+  ["好的 謝謝", "thanks"],
+  ["收到", "closing"],
   ["好", "closing"],
   ["好的好的 再麻煩您了", "closing"],
   ["退貨包裹放在公司，可以明天再去超商寄回嗎", "return_other"],
@@ -103,7 +106,7 @@ assert.strictEqual(sheetRow(["t", "N", "x", "y", "退刷", "", 294, true, 46372]
 assert.strictEqual(sheetRow(["t", "N", "x", "y", "退刷", "", 294, true, "12/16"], 2).refundDate, "12/16");
 assert.strictEqual(sheetRow(["t", "N", "x", "y", "退刷", "", 294, true, ""], 2).refundDate, "");
 [["收到商品有瑕疵", "defect"], ["收到的外套拉鍊是壞的 可以換一件新的嗎", "defect"], ["衣服有破洞", "defect"], ["少寄一件上衣", "defect"], ["有瑕疵想退貨 流程怎麼走", "defect"],
- ["可以幫我把尺寸改成XL嗎", "modify"], ["想換尺寸可以嗎", "modify"], ["收到 謝謝", "closing"], ["好的 謝謝", "closing"], ["收到了 但少一件", "defect"],
+ ["可以幫我把尺寸改成XL嗎", "modify"], ["想換尺寸可以嗎", "modify"], ["收到 謝謝", "thanks"], ["好的 謝謝", "thanks"], ["收到了 但少一件", "defect"],
  ["請問這款外套白色還有貨嗎", "product"], ["請問什麼時候會出貨呢", "ship_time"]].forEach(([t, want]) => assert.strictEqual(classify({ type: "text", text: t }).cat, want, t));
 // 11/10–12/16 訊息研究抓到的漏判
 [["正確的款式名稱: 測試上衣-白色\n數量:1\n原因:太大\n退款方式:購物金", "return_form"], ["你好 我訂購兩件商品 可是只有寄來一件", "defect"], ["我收到包裹裡面沒有背心", "defect"], ["請問我可以改宅配嗎？", "modify"]]
@@ -122,13 +125,13 @@ const GUIDE = "需退貨的商品請用袋子包裝好 並於7日內使用《7-1
  [tp("購物金可以折抵嗎？"), ASKM, "price"], [tp("購物金 謝謝"), "", "price"],
  [tp("[圖]"), GUIDE, "return_sent"], [tp("[圖]"), "", "image"], [tp("已寄出 再麻煩了", "[圖]"), GUIDE, "return_sent"],
  [tp("不好意思晚提供了，已寄回，後續再麻煩了，謝謝。"), "", "return_sent"], [tp("請問已寄回的包裹收到了嗎"), GUIDE, "return_progress"],
- [tp("您好 請問有收到包裹了嗎"), "", "return_progress"], [tp("好的 謝謝"), GUIDE, "closing"]]
+ [tp("您好 請問有收到包裹了嗎"), "", "return_progress"], [tp("好的 謝謝"), GUIDE, "thanks"]]
   .forEach(([parts, prev, want]) => assert.strictEqual(CT({ parts, prev }).cat, want, JSON.stringify(parts.map((x) => x.text || "[圖]"))));
 assert.strictEqual(require("./classify").pickRefundMethod("購物金或匯款都可以"), "");
 // 主動通知：只挑超商取貨、還沒取的
 const NO = require("./classify").noticeOf, NT = require("./classify").noticeText;
 const od = (over) => Object.assign({ id: "a".repeat(24), order_number: "N1", status: "pending", order_delivery: Object.assign({ status: "arrived", delivery_type: "pickup", arrived_at: "2026-12-11T00:00:00.000+00:00", collected_at: null, returned_at: null, return_order_id: null, name_translations: { "zh-hant": "7-11 取貨付款" } }, over || {}) });
-assert.deepStrictEqual(NO(od(), "pickup_remind"), { kind: "pickup_remind", orderId: "a".repeat(24), orderNumber: "N1", via: "7-11 取貨付款", arrived: "12/11", returned: "" });
+assert.deepStrictEqual(NO(od(), "pickup_remind"), { kind: "pickup_remind", orderId: "a".repeat(24), orderNumber: "N1", via: "7-11 取貨付款", paid: false, arrived: "12/11", returned: "" });
 assert.strictEqual(NO(od({ delivery_type: null }), "pickup_remind"), null);              // 門市自取不提醒
 assert.strictEqual(NO(od({ collected_at: "2026-12-12T00:00:00Z" }), "pickup_remind"), null); // 已取
 assert.strictEqual(NO(Object.assign(od(), { status: "cancelled" }), "pickup_remind"), null);
@@ -141,10 +144,10 @@ assert.strictEqual(NT({ kind: "overdue_notice" }, { templates: {} }).why, "範�
 // 三個月資料拆細「其他」
 [["請問這件有發票嗎 需要打統編", "invoice"], ["請問這款沒有85折嗎? 謝謝", "price"], ["不好意思 請問外套會在12/18前抵達嗎？", "deadline"], ["請問這件會透嗎 身高160適合嗎", "size_q"],
  ["不好意思，我鞋子按錯號碼了", "exchange"], ["When will it be delivered?", "english"], ["我想合併帳號可以嗎？", "member"], ["???", "urge"], ["請問可以更改鞋號嗎 想改45碼", "modify"],
- ["有的，已收到非常感謝!!!!!", "closing"], ["好的謝謝🙇🏻‍♀️🙇🏻‍♀️", "closing"], ["您好，今天已經將商品寄回，款項的部分再麻煩幫我刷退，謝謝", "other"]]
+ ["有的，已收到非常感謝!!!!!", "thanks"], ["好的謝謝🙇🏻‍♀️🙇🏻‍♀️", "thanks"], ["您好，今天已經將商品寄回，款項的部分再麻煩幫我刷退，謝謝", "other"]]
   .forEach(([t, want]) => assert.strictEqual(classify({ type: "text", text: t }).cat, want, t));
 const ASKQ = "請問需要協助您取消訂單 您再重新下單嗎?";
-[[tp("好的 謝謝"), ASKQ, "answer"], [tp("可以"), ASKQ, "answer"], [tp("好的 謝謝"), "DEAR 已為您處理", "closing"], [tp("好難過 但只能接受"), "因直播商品追加期間廠商通知此商品已斷貨", "closing"], [tp("太可惜了 這雙真的是一眼就愛上"), "因直播商品追加期間廠商通知此商品已斷貨", "after_notice"],
+[[tp("好的 謝謝"), ASKQ, "answer"], [tp("可以"), ASKQ, "answer"], [tp("好的 謝謝"), "DEAR 已為您處理", "thanks"], [tp("好難過 但只能接受"), "因直播商品追加期間廠商通知此商品已斷貨", "closing"], [tp("太可惜了 這雙真的是一眼就愛上"), "因直播商品追加期間廠商通知此商品已斷貨", "after_notice"],
  [tp("您好，今天已經將商品寄回，款項的部分再麻煩幫我刷退，謝謝"), GUIDE, "return_sent"], [tp("11/24已前往超商退件，再麻煩了"), GUIDE, "return_sent"], [tp("你好，已完成寄件，明細如圖～ 謝謝"), GUIDE, "return_sent"]]
   .forEach(([parts, prev, want]) => assert.strictEqual(CT({ parts, prev }).cat, want, JSON.stringify(parts.map((x) => x.text || "[圖]"))));
 assert.strictEqual(CT({ parts: tp("什麼意思，所以沒有要回覆關於衣服質量有問題的部分嗎？"), prev: "" }).urgent, true);
@@ -154,4 +157,59 @@ assert.strictEqual(CT({ parts: tp("收到商品有瑕疵"), prev: "" }).urgent, 
 Object.keys(CATS).forEach((k) => { assert(GROUPS.some((g) => g.cats.indexOf(k) >= 0), "no group: " + k); if (CATS[k].tpl) assert(TEMPLATES[CATS[k].tpl], "no template: " + k); });
 Object.keys(TEMPLATES).forEach((k) => assert(TPL_SHORT[k], "no short name: " + k));
 BASE_CATS.forEach((k) => assert(CATS[k], "bad base cat: " + k));
+
+// ---- 12/16 第二批：出貨天數、道謝、條件行、開頭結尾輪替、匯款資料檢查 ----
+{
+  const cfg = { live: true, auto: { thanks: true, ship_time: true }, shipDays: "5-7", openers: ["DEAR", "DEAR 您好"], closers: ["謝謝您❤️", "感謝您的回覆"],
+    templates: { ship_time: "DEAR 目前現貨{出貨天數}工作天(不含假日)出貨完畢呦><", thanks: "不會❤", return_sent: "DEAR 好的~! 小幫手處理到退貨包裹後會再告知您 感謝您❤",
+      refund_done: "DEAR 此訂單已於{退款日期}完成退款了呦~!\n金額為${退款金額}\n[匯款]<末五碼27405>\n[退刷]3-5工作天後入帳\n再請您確認，謝謝您!", bank_ask: "DEAR 好的~!\n銀行名稱:\n銀行帳戶:", cancel_ok: "DEAR 您好\n好的這邊幫您取消訂單嘍~" } };
+  // 出貨天數帶設定值；沒設定就轉人工
+  assert.ok(/現貨5-7工作天/.test(plan("ship_time", cfg, {}, "s1").text));
+  assert.strictEqual(plan("ship_time", Object.assign({}, cfg, { shipDays: "" }), {}, "s1").mode, "human");
+  // 道謝：固定回一句，不加開頭結尾
+  assert.strictEqual(plan("thanks", cfg, null, "s1").text, "不會❤");
+  assert.strictEqual(plan("thanks", cfg, null, "s1").auto, true);
+  // 條件行：只有匯款才出現末五碼；方括號不會送給客人
+  const bank = plan("refund_done", cfg, { "退款日期": "12/16", "退款方式": "匯款", "退款金額": "294" }, "s").text;
+  const credit = plan("refund_done", cfg, { "退款日期": "12/16", "退款方式": "購物金", "退款金額": "294" }, "s").text;
+  const card = plan("refund_done", cfg, { "退款日期": "12/16", "退款方式": "退刷", "退款金額": "294" }, "s").text;
+  assert.ok(/末五碼27405/.test(bank) && !/入帳/.test(bank));
+  assert.ok(!/末五碼/.test(credit) && !/入帳/.test(credit) && /金額為\$294/.test(credit));
+  assert.ok(/3-5工作天後入帳/.test(card) && !/末五碼/.test(card));
+  [bank, credit, card].forEach((t) => assert.ok(!/\[|\]|\{|\}/.test(t), t));
+  assert.strictEqual(plan("refund_done", cfg, { "退款日期": "12/16", "退款方式": "匯款", "退款金額": "" }, "s").mode, "human");
+  assert.strictEqual(C2.hasTagLine("DEAR\n[匯款]<末五碼27405>"), true);
+  assert.strictEqual(C2.hasTagLine("DEAR\n再麻煩您回覆【整筆訂單】"), false);
+  assert.strictEqual(fill("a\n[已付款]帶證件\nb", { "付款": "貨到付款" }), "a\nb");
+  assert.strictEqual(fill("a\n[已付款]帶證件\nb", { "付款": "已付款" }), "a\n帶證件\nb");
+  // 輪替：同一則訊息結果固定；不同訊息會出現兩種開頭；正文不變
+  const seen = {}; for (let i = 0; i < 40; i++) { const t = plan("ship_time", cfg, {}, "conv" + i).text; assert.strictEqual(t, plan("ship_time", cfg, {}, "conv" + i).text); assert.ok(/目前現貨5-7工作天\(不含假日\)出貨完畢呦></.test(t)); seen[t] = 1; assert.ok(!/感謝您的回覆/.test(t), "問出貨不該出現感謝您的回覆"); }
+  assert.ok(Object.keys(seen).some((t) => /^DEAR 您好 /.test(t)) && Object.keys(seen).some((t) => /^DEAR 目前/.test(t)));
+  assert.ok(Object.keys(seen).length >= 3);
+  for (let i = 0; i < 40; i++) { const t = plan("return_sent", cfg, null, "c" + i).text; assert.ok(/感謝您❤$/.test(t), t); } // 結尾已經有道謝的不再加
+  for (let i = 0; i < 40; i++) { const t = plan("bank_ask", cfg, null, "c" + i).text; assert.ok(/銀行帳戶:$/.test(t), t); } // 表單結尾不加
+  assert.strictEqual(C2.vary("DEAR 好的", {}, "x", "s"), "DEAR 好的"); // 沒設定就不動
+  // 匯款資料檢查
+  const bc = (t) => C2.bankCheck(t).ok;
+  assert.strictEqual(bc("台新銀行\n銀行代碼:822\n帳號:20881000123456"), false);
+  assert.strictEqual(bc("銀行名稱:中國信託\n銀行代碼:812\n銀行帳戶:123456789012"), false);
+  assert.strictEqual(bc("台新銀行\n銀行代碼:812\n帳號:20881000123456"), true);
+  assert.strictEqual(bc("中信 822 123456789012"), true);
+  assert.strictEqual(bc("郵局700\n帳號：00012345678901\n戶名：測試"), true);
+  assert.strictEqual(bc("郵局 局號0001234 帳號5678901"), true);
+  assert.strictEqual(bc("玉山銀行 808-1234567890123"), true);
+  assert.strictEqual(bc("台新銀行 2088-10-0012345-6"), true);
+  assert.strictEqual(bc("板橋農會 代碼 600 帳號 12345678901234"), true);
+  assert.strictEqual(bc("帳號 123456789012"), false);
+  assert.strictEqual(bc("國泰世華(013) 帳號 12345678"), false);
+  assert.strictEqual(bc("訂單 20261215192059415 玉山 808 帳號 1234567890123"), true);
+  // 取件提醒：已付款才出現帶證件
+  const ncfg = { templates: { pickup_remind: "DEAR 您好\n訂單包裹已於{到店日}到店嘍\n[已付款]取件時請記得攜帶身分證件呦\n感謝您❤" } };
+  const od = (ps) => ({ id: "a".repeat(24), order_number: "1", status: "confirmed", order_payment: { status: ps }, order_delivery: { delivery_type: "pickup", status: "arrived", arrived_at: "2026-12-13T02:00:00Z", name_translations: { "zh-hant": "7-11" } } });
+  const paid = C2.noticeText(C2.noticeOf(od("completed"), "pickup_remind"), ncfg), cod = C2.noticeText(C2.noticeOf(od("pending"), "pickup_remind"), ncfg);
+  assert.ok(paid.ok && /身分證件/.test(paid.text) && !/\[/.test(paid.text));
+  assert.ok(cod.ok && !/身分證件/.test(cod.text) && /12\/13/.test(cod.text));
+  // 新類別都排得進畫面
+  ["thanks", "bank_check"].forEach((k) => { assert.ok(CATS[k]); assert.ok(GROUPS.some((g) => g.cats.indexOf(k) >= 0), k); assert.ok(TEMPLATES[CATS[k].tpl]); assert.ok(TPL_SHORT[CATS[k].tpl]); });
+}
 console.log("ok", cases.length + 58, "checks");

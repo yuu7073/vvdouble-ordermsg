@@ -12,8 +12,8 @@ const { CATS, TEMPLATES, GROUPS, classify, plan, resolveShip, maskDigits, norm }
 const SHOPLINE_TOKEN = defineSecret("SHOPLINE_TOKEN"); // 與官網批次中心共用
 admin.initializeApp();
 
-const VERSION = "2026-12-16p";
-const RULES_V = 7; // 判斷規則改版時加一：還沒處理的訊息會用新規則重新判一次
+const VERSION = "2026-12-16q";
+const RULES_V = 8; // 判斷規則改版時加一：還沒處理的訊息會用新規則重新判一次
 const SL = "https://open.shopline.io/v1";
 const TOOL = "ordermsg";
 const MAX_AUTO_PER_SCAN = 20;
@@ -51,11 +51,17 @@ const AUTO_KEYS = () => Object.keys(CATS).filter((k) => CATS[k].mode === "reply"
 async function loadConfig() {
   const s = await db().ref("/ordermsg/config").get();
   const c = s.exists() ? s.val() : {};
-  return { live: c.live === true, record: c.record === true, sheetId: c.sheetId || "", auto: c.auto || {}, templates: c.templates || {}, remindDay: remindDayOf(c.remindDay) };
+  return { live: c.live === true, record: c.record === true, sheetId: c.sheetId || "", auto: c.auto || {}, templates: c.templates || {}, remindDay: remindDayOf(c.remindDay),
+    shipDays: shipDaysOf(c.shipDays), openers: C.listOf(c.openers), closers: C.listOf(c.closers) };
 }
+const SHIP_DAYS = ["3-5", "5-7", "7-10"]; // 現貨出貨天數（工作天），客服可以隨時在工作台切換
+const shipDaysOf = (v) => (SHIP_DAYS.indexOf(String(v)) >= 0 ? String(v) : SHIP_DAYS[0]);
+const phrases = (v) => C.listOf(v).map((x) => x.slice(0, 40));
 const remindDayOf = (v) => { const n = parseInt(v, 10); return n >= 1 && n <= 7 ? n : 5; }; // 到店後第幾天提醒取件
-function cleanConfig(b) {
-  const out = { live: b.live === true, record: b.record === true, sheetId: "", auto: {}, templates: {}, remindDay: remindDayOf(b.remindDay) };
+// 舊版頁面存檔時不會帶出貨天數、開頭結尾：沒帶就沿用原本的，不要被清掉
+function cleanConfig(b, before) {
+  const out = { live: b.live === true, record: b.record === true, sheetId: "", auto: {}, templates: {}, remindDay: remindDayOf(b.remindDay),
+    shipDays: b.shipDays == null ? before.shipDays : shipDaysOf(b.shipDays), openers: b.openers == null ? before.openers : phrases(b.openers), closers: b.closers == null ? before.closers : phrases(b.closers) };
   const m = String(b.sheetId || "").match(/(?:\/d\/)?([A-Za-z0-9_-]{25,})/);
   if (m) out.sheetId = m[1];
   AUTO_KEYS().forEach((k) => { out.auto[k] = !!((b.auto || {})[k]); });
@@ -157,7 +163,7 @@ function nowTaipei() {
 }
 // 把一則退貨申請／匯款資料寫進報表。回傳 "added"｜"updated"｜"exists"
 const REC_CATS = ["return_form", "refund_info", "refund_method", "bank_ask"];
-async function recordToSheet(cfg, rows, it, text, cat) {
+async function recordToSheet(cfg, rows, it, text, cat, note) {
   const p = C.parseReturn(text);
   const orderNumber = String(it.orderNumber || ""), orderId = String(it.orderId || ""), msgId = String(it.msgId || "");
   if (cat === "refund_method" || cat === "bank_ask") { // 客人只回了退款方式 → 寫進這張訂單還沒退款的那一列
@@ -174,13 +180,14 @@ async function recordToSheet(cfg, rows, it, text, cat) {
     const target = mine.filter((r) => !r.bank && r.row).pop();
     if (target) {
       await sheetSet(cfg.sheetId, `E${target.row}:F${target.row}`, [p.method || "匯款", p.bank || norm(text)]);
+      if (note) await sheetSet(cfg.sheetId, `K${target.row}`, [note]);
       target.bank = "x"; return "updated";
     }
-    const n1 = await sheetAppend(cfg.sheetId, [nowTaipei(), orderNumber, "", "", p.method || "匯款", p.bank || norm(text), "", false, "", "", "只收到匯款資料", orderId, msgId], rows);
+    const n1 = await sheetAppend(cfg.sheetId, [nowTaipei(), orderNumber, "", "", p.method || "匯款", p.bank || norm(text), "", false, "", "", note || "只收到匯款資料", orderId, msgId], rows);
     rows.push(C.sheetRow([nowTaipei(), orderNumber, "", "", "匯款", "x", "", false, "", "", "", orderId, msgId], n1));
     return "added";
   }
-  const n2 = await sheetAppend(cfg.sheetId, [nowTaipei(), orderNumber, p.items, p.reason, p.method, p.bank, "", false, "", "", "", orderId, msgId], rows);
+  const n2 = await sheetAppend(cfg.sheetId, [nowTaipei(), orderNumber, p.items, p.reason, p.method, p.bank, "", false, "", "", note || "", orderId, msgId], rows);
   rows.push(C.sheetRow([nowTaipei(), orderNumber, p.items, p.reason, p.method, p.bank ? "x" : "", "", false, "", "", "", orderId, msgId], n2));
   return "added";
 }
@@ -195,9 +202,17 @@ async function getStates(ids) {
 
 // 一則客人訊息 → 類別＋處理方式（會視類別去讀訂單或報表）
 const DUP_WINDOW = 3 * 86400000; // 三天內同一張訂單不重複回同一個範本
-async function decide(base, it, cfg, lazyRows, st, text) {
+//   opt.full：text 是客人這一輪完整的內容（才做匯款資料檢查）；opt.bankWhy：排程之前檢查的結果
+async function decide(base, it, cfg, lazyRows, st, text, opt) {
   let cat = base.cat, vars = null, why = "", done = false;
   const oid = it.order_id || it.id;
+  const o = opt || {};
+  let bankWhy = "";
+  if (o.full) { if (cat === "refund_info" || cat === "bank_check" || (cat === "return_form" && base.bank)) { const bc = C.bankCheck(text); if (!bc.ok) bankWhy = bc.why; } }
+  else bankWhy = o.bankWhy || "";
+  if (cat === "bank_check" && !bankWhy) cat = o.full ? "refund_info" : "bank_check";
+  if (bankWhy && cat === "refund_info") cat = "bank_check"; // 對不上的匯款資料不登記，免得助理照著匯
+  if (cat === "thanks" && ((st && st.thanked) || !norm((cfg.templates || {}).thanks))) cat = "closing"; // 同一張訂單道謝只回一次；沒設定範本就照舊不用回
   if (cat === "ship_time" || cat === "ship_preorder") { const sh = await shipOf(oid); cat = sh.cat; vars = sh.vars || null; why = sh.why || ""; }
   if (cat === "cancel" || cat === "cancel_ok" || cat === "cancel_no" || cat === "cancel_done") {
     try { const rc = C.resolveCancel(await getOrder(oid)); cat = rc.cat; vars = rc.vars || null; why = rc.why || ""; done = !!rc.done; } catch (e) { cat = "cancel"; why = "訂單讀取失敗"; }
@@ -210,8 +225,11 @@ async function decide(base, it, cfg, lazyRows, st, text) {
     const m = C.pickRefundMethod(text);
     if (!m) { cat = "other"; why = "看不出選哪一種退款方式"; } else if (m === "匯款") cat = "bank_ask"; else vars = { "退款方式": m };
   }
-  const p = plan(cat, cfg, vars);
+  const p = plan(cat, cfg, vars, it.id + "|" + ((it.last_message || {}).id || ""));
   if (why && !p.why) p.why = why;
+  if (cat === "bank_check") p.why = bankWhy || "匯款資料要確認";
+  else if (bankWhy && !p.why) p.why = bankWhy;
+  p.bankWhy = bankWhy;
   p.done = done;
   if (p.mode === "reply" && st && st.lastTpl === p.tpl && Date.now() - (st.lastTplAt || 0) < DUP_WINDOW) {
     p.mode = "human"; p.auto = false; p.text = ""; p.op = ""; p.why = "這張訂單剛回過同一個範本";
@@ -301,6 +319,7 @@ async function runScan(by) {
     if (st && st.lastMsgId === lm.id && !redo) continue; // 這一則已經看過
     const ref = db().ref(`/ordermsg/state/${it.id}`);
     const keep = st && st.lastTpl ? { lastTpl: st.lastTpl, lastTplAt: st.lastTplAt || 0 } : {};
+    if (st && st.thanked) keep.thanked = true;
     const fromCustomer = lm.sender_type === "User";
     const oid = it.order_id || it.id;
     if (!fromCustomer && threadBudget <= 0) continue; // 這輪看不完，下一輪再看
@@ -321,7 +340,7 @@ async function runScan(by) {
     const text = (tr && tr.text) || (fromCustomer ? (lm.value || "") : "");
     let base;
     base = tr ? baseOf(tr) : classify({ type: lm.type, text });
-    const p = await decide(base, it, cfg, lazyRows, st, text);
+    const p = await decide(base, it, cfg, lazyRows, st, text, { full: true });
     if (!fromCustomer) p.auto = false; // 上面有內部備註＝客服看過了，只列待處理，不自動回
     if (!fromCustomer && p.done) { // 客人要取消、訂單已取消、客服也留了備註 → 已經處理完
       out.checked--;
@@ -330,7 +349,7 @@ async function runScan(by) {
     }
     let rec = "";
     if (cfg.record && cfg.sheetId && REC_CATS.indexOf(p.cat) >= 0) {
-      try { rec = await recordToSheet(cfg, await lazyRows(), { orderNumber: it.order_number, orderId: oid, msgId: (tr && tr.lastId) || lm.id }, text, p.cat); if (rec !== "exists") out.recorded++; }
+      try { rec = await recordToSheet(cfg, await lazyRows(), { orderNumber: it.order_number, orderId: oid, msgId: (tr && tr.lastId) || lm.id }, text, p.cat, p.bankWhy ? "匯款資料請先確認：" + p.bankWhy : ""); if (rec !== "exists") out.recorded++; }
       catch (e) { rec = "failed"; console.error("record", e.message); }
     }
     let act = p.mode === "skip" ? "skip" : p.mode === "human" ? "human" : "dry";
@@ -344,11 +363,11 @@ async function runScan(by) {
       if (go) {
         const r = await sendOrderMessage(oid, p.text);
         status = r.status; act = r.ok ? "sent" : "failed";
-        if (r.ok) { keep.lastTpl = p.tpl; keep.lastTplAt = Date.now(); }
+        if (r.ok) { keep.lastTpl = p.tpl; keep.lastTplAt = Date.now(); if (p.tpl === "thanks") keep.thanked = true; }
       }
     }
     out[act]++;
-    await ref.set(Object.assign({ lastMsgId: lm.id, custMsgId: (tr && tr.lastId) || lm.id, under: !fromCustomer, msgAt: lm.created_at || "", cat: p.cat, bank: !!base.bank, urgent: !!base.urgent, rv: RULES_V, act, rec: rec || (redo && st.rec) || "", at: Date.now(), orderNumber: it.order_number || "" }, keep));
+    await ref.set(Object.assign({ lastMsgId: lm.id, custMsgId: (tr && tr.lastId) || lm.id, under: !fromCustomer, msgAt: lm.created_at || "", cat: p.cat, bank: !!base.bank, bankWhy: p.bankWhy || "", urgent: !!base.urgent, rv: RULES_V, act, rec: rec || (redo && st.rec) || "", at: Date.now(), orderNumber: it.order_number || "" }, keep));
     if (!redo || act === "sent" || act === "failed") await addLog({ src: "scan", convId: it.id, orderNumber: it.order_number || "", cat: p.cat, act, rec, op, tpl: act === "sent" ? p.tpl : "", msgAt: lm.created_at || "", by: by || "排程", status });
   }
   // 助理在報表勾了「已退款」→ 通知客人
@@ -419,21 +438,21 @@ exports.ordermsg = onRequest(
               text: fromCustomer ? maskDigits(text) : String(text), cat: "", label: "", mode: "", why: "", auto: false, reply: "", tpl: "", op: "", act: st ? st.act : "", rec: st ? (st.rec || "") : "", manual: !!(st && st.manual) };
             if (!fromCustomer) return o;
             const done = st && (st.act === "sent" || st.act === "handled");
-            let base;
+            let base, full = false;
             if (st && st.cat) base = { cat: st.cat, bank: st.bank };
             else { // 排程還沒看過的：自己讀對話，連續留的幾則、客服上一句都算進去
-              try { const tr = trailingCustomer(await getThread(it.id, 12)); base = baseOf(tr); if (tr.text) text = tr.text; } catch (e) { base = classify({ type: lm.type, text: lm.value }); }
+              try { const tr = trailingCustomer(await getThread(it.id, 12)); base = baseOf(tr); if (tr.text) text = tr.text; full = true; } catch (e) { base = classify({ type: lm.type, text: lm.value }); }
             }
             const sub = { ship_preorder: "ship_time", cancel_ok: "cancel", cancel_no: "cancel", cancel_done: "cancel", refund_wait: "refund_status", refund_done: "refund_status", bank_ask: "refund_method" };
             if (sub[base.cat]) base = { cat: sub[base.cat], bank: base.bank };
-            const p = done ? plan(base.cat, cfg, null) : await decide(base, it, cfg, lazyRows, st0, text);
+            const p = done ? plan(base.cat, cfg, null) : await decide(base, it, cfg, lazyRows, st0, text, { full, bankWhy: st ? st.bankWhy || "" : "" });
             if (under) { p.auto = false; if (!p.why) p.why = "上面有內部備註"; }
             // 急件：內容本身急（瑕疵、催促、指定日期、語氣不滿），或等超過 48 小時還沒處理
             o.urgent = !done && p.mode !== "skip" && (!!base.urgent || !!(st && st.urgent) || Date.now() - (Date.parse(lm.created_at || "") || Date.now()) > 48 * 3600000);
             return Object.assign(o, { cat: p.cat, label: p.label, mode: p.mode, why: p.why, auto: p.auto, reply: p.mode === "reply" ? p.text : "", tpl: p.mode === "reply" ? p.tpl : "", op: p.mode === "reply" ? p.op : "" });
           }));
           const meta = (await db().ref("/ordermsg/meta").get()).val() || {};
-          return res.json({ ok: true, items, page, total: (data.pagination || {}).total_count || 0, live: cfg.live, record: cfg.record, hasSheet: !!cfg.sheetId, lastScanAt: meta.lastScanAt || 0, pendingNotice: (meta.lastScan || {}).pendingNotice || 0 });
+          return res.json({ ok: true, items, page, total: (data.pagination || {}).total_count || 0, live: cfg.live, record: cfg.record, shipDays: cfg.shipDays, hasSheet: !!cfg.sheetId, lastScanAt: meta.lastScanAt || 0, pendingNotice: (meta.lastScan || {}).pendingNotice || 0 });
         }
 
         // 單一對話最近幾則＋訂單摘要（不含姓名、電話、地址）
@@ -467,6 +486,7 @@ exports.ordermsg = onRequest(
           const text = norm(body.text);
           if (!isId(orderId)) return res.status(400).json({ error: "訂單編號不對" });
           if (!text || text.length > 3000) return res.status(400).json({ error: "回覆內容是空的或太長" });
+          if (/\{[^{}]+\}/.test(text) || C.hasTagLine(text)) return res.status(400).json({ error: "內容裡還有沒整理的範本欄位（大括號或方括號開頭的行）" });
           const op = body.op === "cancel" ? "cancel" : "";
           const tpl = TEMPLATES[body.tpl] ? String(body.tpl) : "";
           const meta = { src: "manual", convId: orderId, orderNumber: String(body.orderNumber || ""), cat: String(body.cat || ""), op, tpl, edited: !!body.edited, msgAt: String(body.msgAt || ""), by: user.email };
@@ -478,7 +498,7 @@ exports.ordermsg = onRequest(
           }
           const r = await sendOrderMessage(orderId, text);
           await addLog(Object.assign({}, meta, { act: r.ok ? "sent" : "failed", status: r.status }));
-          if (r.ok) await db().ref(`/ordermsg/state/${orderId}`).update(Object.assign({ act: "sent", at: Date.now() }, body.msgId ? { lastMsgId: String(body.msgId) } : {}, tpl ? { lastTpl: tpl, lastTplAt: Date.now() } : {}));
+          if (r.ok) await db().ref(`/ordermsg/state/${orderId}`).update(Object.assign({ act: "sent", at: Date.now() }, body.msgId ? { lastMsgId: String(body.msgId) } : {}, tpl ? { lastTpl: tpl, lastTplAt: Date.now() } : {}, tpl === "thanks" ? { thanked: true } : {}));
           if (!r.ok) return res.status(502).json({ error: (op ? "訂單已取消，但回覆沒有送出（" : "Shopline 沒有收下這則回覆（") + r.status + "）", detail: r.detail });
           return res.json({ ok: true, id: r.id, cancelled: !!op });
         }
@@ -489,7 +509,7 @@ exports.ordermsg = onRequest(
           if (!isId(id) || !body.msgId) return res.status(400).json({ error: "對話編號不對" });
           if (C.BASE_CATS.indexOf(to) < 0) return res.status(400).json({ error: "沒有這個類別" });
           const from = String(body.from || "");
-          await db().ref(`/ordermsg/state/${id}`).update({ lastMsgId: String(body.msgId), cat: to, manual: true, act: "recat", at: Date.now(), orderNumber: String(body.orderNumber || "") });
+          await db().ref(`/ordermsg/state/${id}`).update({ lastMsgId: String(body.msgId), cat: to, manual: true, bankWhy: "", act: "recat", at: Date.now(), orderNumber: String(body.orderNumber || "") });
           await addLog({ src: "manual", convId: id, orderNumber: String(body.orderNumber || ""), cat: to, from, act: "recat", by: user.email, status: 0 });
           return res.json({ ok: true });
         }
@@ -538,7 +558,8 @@ exports.ordermsg = onRequest(
           const base = baseOf(tr);
           const cat = base.cat === "refund_info" || base.cat === "refund_method" ? base.cat : "return_form";
           const rows = await sheetRows(cfg.sheetId);
-          const result = await recordToSheet(cfg, rows, { orderNumber: String(body.orderNumber || ""), orderId: isId(body.orderId) ? String(body.orderId) : id, msgId: tr.lastId }, tr.text, cat);
+          const bc = cat === "refund_info" || base.bank ? C.bankCheck(tr.text) : { ok: true };
+          const result = await recordToSheet(cfg, rows, { orderNumber: String(body.orderNumber || ""), orderId: isId(body.orderId) ? String(body.orderId) : id, msgId: tr.lastId }, tr.text, cat, bc.ok ? "" : "匯款資料請先確認：" + bc.why);
           await db().ref(`/ordermsg/state/${id}`).update({ rec: result });
           await addLog({ src: "manual", convId: id, orderNumber: String(body.orderNumber || ""), cat, act: "recorded", rec: result, by: user.email, status: 0 });
           return res.json({ ok: true, result });
@@ -577,13 +598,22 @@ exports.ordermsg = onRequest(
 
         case "config": {
           const cfg = await loadConfig();
-          return res.json({ ok: true, config: cfg, cats: CATS, templates: TEMPLATES, short: C.TPL_SHORT, groups: GROUPS, baseCats: C.BASE_CATS, noticeLabels: C.NOTICE_LABEL, autoKeys: AUTO_KEYS(), sheetUrl: cfg.sheetId ? `https://docs.google.com/spreadsheets/d/${cfg.sheetId}/edit` : "" });
+          return res.json({ ok: true, config: cfg, cats: CATS, templates: TEMPLATES, short: C.TPL_SHORT, groups: GROUPS, baseCats: C.BASE_CATS, noticeLabels: C.NOTICE_LABEL, autoKeys: AUTO_KEYS(), lineTags: C.LINE_TAGS, shipDayOptions: SHIP_DAYS, sheetUrl: cfg.sheetId ? `https://docs.google.com/spreadsheets/d/${cfg.sheetId}/edit` : "" });
+        }
+
+        // 現貨出貨天數：客服也可以改（倉庫塞車時切換），會記在紀錄裡
+        case "setShipDays": {
+          const v = String(body.value || "");
+          if (SHIP_DAYS.indexOf(v) < 0) return res.status(400).json({ error: "沒有這個選項" });
+          await db().ref("/ordermsg/config").update({ shipDays: v });
+          await addLog({ convId: "", orderNumber: "", cat: "", act: "shipdays", to: v, by: user.email, status: 0 });
+          return res.json({ ok: true, shipDays: v });
         }
 
         case "saveConfig": {
           adminOnly();
-          const c = cleanConfig(body.config || {});
           const before = await loadConfig();
+          const c = cleanConfig(body.config || {}, before);
           await db().ref("/ordermsg/config").set(Object.assign(c, { updatedAt: Date.now(), updatedBy: user.email }));
           await addLog({ convId: "", orderNumber: "", cat: "", act: c.live && !before.live ? "config-live" : "config", by: user.email, status: 0 });
           return res.json({ ok: true, config: c });
