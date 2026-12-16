@@ -32,6 +32,7 @@ const CATS = {
   refund_wait:   { label: "退款進度・未退款", mode: "reply", tpl: "refund_wait" },
   refund_done:   { label: "退款進度・已退款", mode: "reply", tpl: "refund_done" },
   cancel:        { label: "取消訂單", mode: "human" },
+  cancel_part:   { label: "取消部分商品", mode: "human" },
   cancel_ok:     { label: "取消訂單・可取消", mode: "reply", tpl: "cancel_ok", op: "cancel" },
   cancel_no:     { label: "取消訂單・已出貨", mode: "reply", tpl: "cancel_no" },
   cancel_done:   { label: "取消訂單・已取消", mode: "reply", tpl: "cancel_done" },
@@ -77,7 +78,7 @@ const TPL_SHORT = { thanks: "不會", bank_recheck: "請確認匯款資料", pic
 const GROUPS = [
   { key: "ship", label: "出貨", cats: ["ship_time", "ship_preorder", "ship_other"] },
   { key: "return", label: "退貨退款", cats: ["return_ask", "return_form", "return_sent", "return_progress", "return_other", "refund_method", "bank_ask", "refund_info", "bank_check", "refund_status", "refund_wait", "refund_done"] },
-  { key: "order", label: "訂單異動", cats: ["cancel", "cancel_ok", "cancel_no", "cancel_done", "modify", "address", "deadline", "price", "invoice"] },
+  { key: "order", label: "訂單異動", cats: ["cancel", "cancel_part", "cancel_ok", "cancel_no", "cancel_done", "modify", "address", "deadline", "price", "invoice"] },
   { key: "product", label: "商品", cats: ["product", "size_q", "defect", "exchange"] },
   { key: "misc", label: "其他", cats: ["multi", "answer", "after_notice", "urge", "member", "english", "image", "other", "thanks", "closing"] },
 ];
@@ -88,8 +89,9 @@ function norm(s) {
 }
 
 // 一長串數字（帳號、電話）遮起來，只留末 3 碼
+const half = (s) => String(s || "").replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0));
 function maskDigits(s) {
-  return String(s || "").replace(/\d(?:[ -]?\d){7,}/g, (m) => {
+  return half(s).replace(/\d(?:[ -]?\d){7,}/g, (m) => {
     const d = m.replace(/\D/g, "");
     return "●●●●" + d.slice(-3);
   });
@@ -141,7 +143,9 @@ function classify(msg) {
 
   // 6) 取消訂單（「先不取消」「取消會員折扣是什麼」不算）
   const cancelNeg = /不取消|不用取消|取消.{0,4}(?:會員|折扣|優惠|活動)/.test(t);
-  if (!cancelNeg && /取消/.test(t)) return { cat: "cancel" };
+  // 只取消其中幾件 → 不能整筆取消，交給客服
+  const cancelPart = /其中|部分|部份|單件|單品|品項|某(?:件|個|款)|[這那一二兩三1-9]\s*(?:件|款|條|個商品)|(?:黑|白|灰|藍|紅|粉|綠|咖|米|杏|紫|黃)色/.test(t) && !/整筆|全部|整張|全取消|都取消|都不要/.test(t);
+  if (!cancelNeg && /取消/.test(t)) return { cat: cancelPart ? "cancel_part" : "cancel" };
 
   // 7) 併單、改單
   if (/併單|合併訂單|訂單.*合併|合併.*訂單|修改訂單|更改訂單|改(?:成|為)?.{0,6}(?:地址|門市|尺寸|顏色|收件|超商|付款|宅配|店到店|取貨|鞋號|號碼)|顏色.{0,4}(?:可以|能).{0,2}改|(?:地址|門市|尺寸|顏色|收件|超商|付款).{0,6}(?:改成|改為|更改|換成|改一下)|換.{0,4}(?:門市|地址|超商|尺寸|顏色|大一號|小一號)/.test(t)) return { cat: "modify" };
@@ -319,6 +323,7 @@ function fill(text, vars) {
 // 開頭、結尾輪替：同一個範本每次稍微不一樣。同一則訊息（seed 相同）結果固定，畫面看到的就是會送出的
 const INFO_TPL = ["return_guide", "refund_ack", "refund_method", "return_sent"]; // 客人剛提供資料的回覆，才會用「感謝您的回覆」這類結尾
 const NO_VARY = ["thanks"];
+const NO_CLOSER = ["defect", "cancel_no"]; // 道歉、無法取消這種，結尾不加「謝謝您」
 const listOf = (v) => (Array.isArray(v) ? v : String(v || "").split("\n")).map((x) => norm(x)).filter(Boolean).slice(0, 8);
 function hash(s) { let h = 2166136261; for (const ch of String(s)) { h ^= ch.codePointAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
 function vary(text, cfg, tpl, seed) {
@@ -330,7 +335,7 @@ function vary(text, cfg, tpl, seed) {
     const cur = ops.slice().sort((a, b) => b.length - a.length).find((o) => out.indexOf(o) === 0 && (out.length === o.length || /\s/.test(out.charAt(o.length))));
     if (cur) out = ops[h % ops.length] + out.slice(cur.length);
   }
-  const pool = cls.filter((c) => !/回覆/.test(c) || INFO_TPL.indexOf(tpl) >= 0);
+  const pool = NO_CLOSER.indexOf(tpl) >= 0 ? [] : cls.filter((c) => !/回覆/.test(c) || INFO_TPL.indexOf(tpl) >= 0);
   if (pool.length) {
     const lines = out.split("\n"), last = lines[lines.length - 1].trim(), k = h >>> 8;
     if (cls.indexOf(last) >= 0) { lines[lines.length - 1] = pool[k % pool.length]; out = lines.join("\n"); }
@@ -346,7 +351,7 @@ const BANKS = { "004": ["臺灣銀行", "台灣銀行", "臺銀", "台銀"], "00
   "700": ["郵局", "郵政"], "803": ["聯邦"], "805": ["遠東"], "806": ["元大"], "807": ["永豐"], "808": ["玉山"], "809": ["凱基"], "810": ["星展"], "812": ["台新", "臺新", "Richart"], "816": ["安泰"],
   "822": ["中國信託", "中國信托", "中信"], "823": ["將來銀行"], "824": ["連線銀行", "連線商銀", "LINE Bank", "LINEBank"], "826": ["樂天"] };
 function bankCheck(text) {
-  const t = norm(text), low = t.toLowerCase();
+  const t = half(norm(text)).replace(/[（]/g, "(").replace(/[）]/g, ")").replace(/[－—–]/g, "-"), low = t.toLowerCase();
   const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const names = [], codes = [];
   const add = (arr, c) => { if (BANKS[c] && arr.indexOf(c) < 0) arr.push(c); };
@@ -449,6 +454,6 @@ function plan(cat, cfg, vars, seed) {
 }
 
 // 客服可以手動改成的類別（工具自己會再細分現貨／預購、可取消／已出貨…）
-const BASE_CATS = ["ship_time", "ship_other", "return_ask", "return_form", "return_sent", "refund_method", "return_other", "refund_status", "refund_info", "cancel", "modify", "address", "deadline", "price", "invoice", "product", "size_q", "defect", "exchange", "answer", "after_notice", "urge", "member", "english", "image", "other", "thanks", "closing"];
+const BASE_CATS = ["ship_time", "ship_other", "return_ask", "return_form", "return_sent", "refund_method", "return_other", "refund_status", "refund_info", "cancel", "cancel_part", "modify", "address", "deadline", "price", "invoice", "product", "size_q", "defect", "exchange", "answer", "after_notice", "urge", "member", "english", "image", "other", "thanks", "closing"];
 
-module.exports = { CATS, TEMPLATES, TPL_SHORT, GROUPS, METHOD_TPL, BASE_CATS, NOTICE_LABEL, isUrgent, noticeOf, noticeText, mdTaipei, classify, classifyTurn, withContext, pickRefundMethod, plan, resolveShip, resolveCancel, parseReturn, sheetRow, refundLookup, pendingNotices, noticePlan, fill, vary, listOf, bankCheck, hasTagLine, LINE_TAGS, maskDigits, norm };
+module.exports = { CATS, TEMPLATES, TPL_SHORT, GROUPS, METHOD_TPL, BASE_CATS, NOTICE_LABEL, isUrgent, noticeOf, noticeText, mdTaipei, classify, classifyTurn, withContext, pickRefundMethod, plan, resolveShip, resolveCancel, parseReturn, sheetRow, refundLookup, pendingNotices, noticePlan, fill, vary, listOf, bankCheck, half, hasTagLine, LINE_TAGS, maskDigits, norm };

@@ -66,6 +66,7 @@ input,textarea{font:inherit;color:inherit}
 .scan{margin-left:6px;align-self:center;text-align:right;color:var(--faint);font-size:11.5px;line-height:1.5}
 .lines{display:block;width:100%;min-height:62px;border:1px solid var(--line);border-radius:8px;padding:7px 10px;font-size:13px;line-height:1.6;resize:vertical;background:#fff}
 .lines:focus{outline:0;border-color:var(--ink)}
+.lines.grow{resize:none;overflow:hidden}
 .cols{flex:1;min-height:0;display:grid;grid-template-columns:186px minmax(300px,380px) minmax(0,1fr);gap:12px}
 .pane{background:var(--card);border-radius:12px;box-shadow:var(--sh);min-height:0;display:flex;flex-direction:column;overflow:hidden}
 
@@ -177,6 +178,17 @@ td.nw{white-space:nowrap;font-variant-numeric:tabular-nums}
 .tp .th .cnt{margin-left:auto;color:var(--faint);font-size:11px;font-variant-numeric:tabular-nums}
 .tp textarea{display:block;width:100%;min-height:86px;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:13px;line-height:1.6;resize:vertical;background:#fff}
 .tp textarea:focus{outline:0;border-color:var(--ink)}
+.tp textarea.grow{resize:none;overflow:hidden}
+.gh{font-size:12px;font-weight:700;color:var(--mute);margin:16px 0 8px;display:flex;align-items:center;gap:8px}
+.gh:first-child{margin-top:0}
+.gh i{width:8px;height:8px;border-radius:50%;flex:none}
+.hint{flex:none;display:flex;align-items:flex-start;gap:10px;margin:10px 16px 0;padding:9px 12px;border-radius:10px;font-size:13px;line-height:1.55}
+.hint b{flex:none;font-weight:700}
+.hint.human{background:var(--warnbg);color:var(--warn)}
+.hint.reply{background:var(--bluebg);color:var(--blue)}
+.hint.auto{background:var(--okbg);color:var(--ok)}
+.hint.skip{background:var(--soft);color:var(--mute)}
+.hint span{color:var(--ink)}
 .field{display:flex;gap:8px;align-items:center}
 .field input{flex:1;min-width:0;height:30px;border:1px solid var(--line);border-radius:8px;padding:0 10px;background:#fff}
 .field input:focus{outline:0;border-color:var(--ink)}
@@ -439,6 +451,14 @@ var VVAuth = (function(){
     if (it.mode === 'human') return ['要人處理', 'var(--warn)'];
     return [it.auto ? '自動回覆' : '有範本可回', it.auto ? 'var(--ok)' : 'var(--blue)'];
   }
+  function hintOf(it){
+    if (!it.fromCustomer || it.act === 'sent' || it.act === 'handled') return null;
+    var name = it.tpl ? (S.short[it.tpl] || '') : '';
+    if (it.mode === 'skip') return ['skip', '不用回', it.why || '客人只是回應收到，不需要再回'];
+    if (it.mode === 'human') return ['human', '要人處理', it.why || '需要客服判斷'];
+    if (it.auto) return ['auto', '自動回覆', '會自動送出「' + name + '」' + (it.why ? '；' + it.why : '')];
+    return ['reply', '建議回覆', '已帶入「' + name + '」，看過再送出' + (it.why ? '；' + it.why : '')];
+  }
   function tagLine(text){ return String(text).split('\n').some(function(l){ var m = l.match(/^\s*\[([^\[\]]+)\]/); return !!m && S.lineTags.indexOf(m[1]) >= 0; }); }
   /* 現貨出貨天數：只建立一次，之後只切換樣式 */
   function renderShip(){
@@ -538,7 +558,7 @@ var VVAuth = (function(){
     var tt = h('div'); tt.appendChild(h('div', 'dno', it.orderNumber || it.orderId));
     var sub = h('div', 'dsub');
     if (it.fromCustomer) { var tag = h('span', 'tag', it.label || '其他'); tag.style.color = gcolor(g); tag.style.background = gbg(g); sub.appendChild(tag); }
-    var s = statusOf(it); sub.appendChild(h('span', '', s[0] + (it.why ? '・' + it.why : '')));
+    var s = statusOf(it); sub.appendChild(h('span', '', s[0]));
     tt.appendChild(sub); hd.appendChild(tt); hd.appendChild(h('div', 'sp'));
     if (it.fromCustomer && !isDone(it) && S.baseCats.length) {
       var rc = h('select', 'recat'); rc.setAttribute('aria-label', '改分類');
@@ -553,6 +573,9 @@ var VVAuth = (function(){
     }
     var adm = h('a', 'btn', 'Shopline 後台'); adm.href = ADMIN_ORDER + encodeURIComponent(it.orderId); adm.target = '_blank'; adm.rel = 'noopener'; hd.appendChild(adm);
     d.appendChild(hd);
+    // 提示列：這則要怎麼處理、為什麼
+    var hn = hintOf(it);
+    if (hn) { var hb = h('div', 'hint ' + hn[0]); hb.appendChild(h('b', '', hn[1])); hb.appendChild(h('span', '', hn[2])); d.appendChild(hb); }
     // 內容
     var od = h('div', 'dorder'); var ob = h('div', 'obox'); ob.appendChild(h('div', 'who', '讀取訂單中')); od.appendChild(ob); d.appendChild(od);
     var sc = h('div', 'dscroll'); var th = h('div', 'thread'); sc.appendChild(th); d.appendChild(sc);
@@ -594,7 +617,7 @@ var VVAuth = (function(){
       var rb = h('button', 'btn', already ? '已登記到報表' : '登記到報表'); rb.disabled = already || !S.hasSheet;
       rb.addEventListener('click', async function(){
         rb.disabled = true; m.textContent = '登記中';
-        try { var j = await VVAuth.call('record', { id: it.id, orderId: it.orderId, orderNumber: it.orderNumber }); it.rec = j.result; rb.textContent = '已登記到報表'; m.textContent = ''; toast(j.result === 'exists' ? '報表上已經有這筆' : '已登記到報表'); renderRows(); }
+        try { var j = await VVAuth.call('record', { id: it.id, orderId: it.orderId, orderNumber: it.orderNumber }); it.rec = j.result; if (j.result === 'skipped') { rb.disabled = false; toast('匯款資料對不上，先不登記；請客人重新提供', true); return; } rb.textContent = '已登記到報表'; m.textContent = ''; toast(j.result === 'exists' ? '報表上已經有這筆' : '已登記到報表'); renderRows(); }
         catch (e) { rb.disabled = false; m.textContent = ''; toast(e.message, true); }
       });
       cb.appendChild(rb);
@@ -726,21 +749,31 @@ var VVAuth = (function(){
     var cfg = S.cfg, isAdmin = !!(S.me && S.me.admin);
     $('cfgLive').checked = !!cfg.live; $('cfgRecord').checked = !!cfg.record; $('cfgRemind').value = String(cfg.remindDay || 5); $('cfgSheet').value = S.sheetUrl || '';
     $('cfgOpen').value = (cfg.openers || []).join('\n'); $('cfgClose').value = (cfg.closers || []).join('\n');
+    var GK = {}; S.groups.forEach(function(g){ g.cats.forEach(function(c){ GK[c] = g.key; var t = (S.cats[c] || {}).tpl; if (t && !GK['t:' + t]) GK['t:' + t] = g.key; }); });
+    ['refund_card', 'refund_credit', 'refund_bank', 'refund_notice'].forEach(function(k){ GK['t:' + k] = 'return'; GK[k] = 'return'; });
+    ['pickup_remind', 'overdue_notice'].forEach(function(k){ GK['t:' + k] = 'notice'; GK[k] = 'notice'; });
+    var GL = S.groups.map(function(g){ return [g.key, g.label]; }).concat([['notice', '主動通知']]);
+    function grouped(keys, pre){ var out = []; GL.forEach(function(g){ var ks = keys.filter(function(k){ return (GK[pre + k] || 'misc') === g[0]; }); if (ks.length) out.push([g, ks]); }); return out; }
+    function ghead(g){ var x = h('div', 'gh'); var dot = h('i'); dot.style.background = g[0] === 'notice' ? 'var(--ink)' : gcolor(g[0]); x.appendChild(dot); x.appendChild(document.createTextNode(g[1])); return x; }
+    function grow(ta){ ta.style.height = 'auto'; ta.style.height = Math.max(86, ta.scrollHeight + 2) + 'px'; }
     var ab = $('cfgAuto'); ab.textContent = '';
-    S.autoKeys.forEach(function(k){
+    grouped(S.autoKeys, '').forEach(function(gk){ ab.appendChild(ghead(gk[0])); gk[1].forEach(function(k){
       var r = h('div', 'swrow'); r.appendChild(h('span', '', k === 'refund_notice' ? '退款完成通知（助理勾選後）' : S.noticeLabels[k] ? '通知：' + S.noticeLabels[k] : (S.cats[k] || {}).label || k));
       var lb = h('label', 'sw'); var cb = h('input'); cb.type = 'checkbox'; cb.checked = !!(cfg.auto || {})[k]; cb.dataset.auto = k; lb.appendChild(cb); lb.appendChild(h('i')); r.appendChild(lb); ab.appendChild(r);
-    });
-    var tb = $('cfgTpl'); tb.textContent = '';
-    Object.keys(S.tpls).forEach(function(k){
+    }); });
+    var tb = $('cfgTpl'); tb.textContent = ''; var grows = [];
+    grouped(Object.keys(S.tpls), 't:').forEach(function(gk){ tb.appendChild(ghead(gk[0])); gk[1].forEach(function(k){
       var label = String(S.tpls[k]); var name = label.split(/　?可用/)[0]; var vars = label.match(/\{[^{}]+\}|\[[^\[\]]+\]/g) || [];
       var tp = h('div', 'tp'); var th = h('div', 'th'); th.appendChild(h('b', '', name));
       var ta = h('textarea'); ta.dataset.tpl = k; ta.value = (cfg.templates || {})[k] || ''; ta.placeholder = '還沒設定，這類會先轉人工';
       var cnt = h('span', 'cnt', ta.value.length + ' 字');
       vars.forEach(function(v){ var c = h('button', 'chip', v.charAt(0) === '[' ? v.slice(1, -1) + '才出現的行' : v); c.type = 'button'; c.disabled = !isAdmin; c.addEventListener('click', function(){ var s = ta.selectionStart, e = ta.selectionEnd; ta.value = ta.value.slice(0, s) + v + ta.value.slice(e); ta.focus(); ta.selectionStart = ta.selectionEnd = s + v.length; cnt.textContent = ta.value.length + ' 字'; }); th.appendChild(c); });
-      th.appendChild(cnt); ta.addEventListener('input', function(){ cnt.textContent = ta.value.length + ' 字'; });
+      ta.className = 'grow'; grows.push(ta);
+      th.appendChild(cnt); ta.addEventListener('input', function(){ cnt.textContent = ta.value.length + ' 字'; grow(ta); });
       tp.appendChild(th); tp.appendChild(ta); tb.appendChild(tp);
-    });
+    }); });
+    [$('cfgOpen'), $('cfgClose')].forEach(function(x){ x.classList.add('grow'); grows.push(x); x.addEventListener('input', function(){ grow(x); }); });
+    S.growAll = function(){ grows.forEach(grow); };
     [].forEach.call(document.querySelectorAll('#vCfg input,#vCfg textarea,#vCfg select,#cfgSave,#cfgCheck'), function(x){ x.disabled = !isAdmin; });
     S.cfgBuilt = true;
   }
@@ -749,7 +782,7 @@ var VVAuth = (function(){
     [].forEach.call(document.querySelectorAll('#cfgAuto input[data-auto]'), function(x){ cfg.auto[x.dataset.auto] = x.checked; });
     [].forEach.call(document.querySelectorAll('#cfgTpl textarea[data-tpl]'), function(x){ cfg.templates[x.dataset.tpl] = x.value; });
     $('cfgSave').disabled = true; $('cfgMsg').textContent = '儲存中';
-    try { var j = await VVAuth.call('saveConfig', { config: cfg }); S.cfg = j.config; setMode(j.config.live); S.hasSheet = !!j.config.sheetId; $('cfgMsg').textContent = ''; toast('已儲存'); }
+    try { var j = await VVAuth.call('saveConfig', { config: cfg }); if (j.config) { S.cfg = j.config; setMode(j.config.live); S.hasSheet = !!j.config.sheetId; } $('cfgMsg').textContent = ''; toast('已儲存'); }
     catch (e) { $('cfgMsg').textContent = ''; toast(e.message, true); }
     finally { $('cfgSave').disabled = false; }
   }
@@ -772,7 +805,7 @@ var VVAuth = (function(){
       var tr = h('tr'); tr.appendChild(h('td', 'nw', fmt(r.at))); tr.appendChild(h('td', 'nw', r.orderNumber || ''));
       tr.appendChild(h('td', '', S.noticeLabels[r.cat] || (S.cats[r.cat] || {}).label || r.cat || ''));
       var a = h('td', 'nw'); a.appendChild(h('span', 'pill ' + (ACTC[r.act] || ''), (ACT[r.act] || r.act || '') + (r.op === 'cancel' ? (r.act === 'sent' ? '・已取消訂單' : '・取消訂單') : '') + (r.act === 'failed' && r.status ? ' ' + r.status : '') + (r.act === 'shipdays' && r.to ? ' ' + r.to : ''))); tr.appendChild(a);
-      tr.appendChild(h('td', 'nw', r.rec === 'added' ? '新增' : r.rec === 'updated' ? '補上匯款資料' : r.rec === 'exists' ? '已有' : r.rec === 'failed' ? '失敗' : ''));
+      tr.appendChild(h('td', 'nw', r.rec === 'added' ? '新增' : r.rec === 'updated' ? '補上匯款資料' : r.rec === 'exists' ? '已有' : r.rec === 'failed' ? '失敗' : r.rec === 'skipped' ? '帳號對不上未登記' : ''));
       tr.appendChild(h('td', 'nw', r.by || '')); tb.appendChild(tr);
     });
   }
@@ -790,7 +823,7 @@ var VVAuth = (function(){
     S.view = v;
     [].forEach.call($('nav').children, function(b){ b.classList.toggle('on', b.dataset.v === v); });
     Object.keys(VIEWS).forEach(function(k){ $(VIEWS[k]).style.display = k === v ? (k === 'desk' ? 'flex' : 'block') : 'none'; });
-    if (v === 'desk') loadList(S.items.length > 0); else if (v === 'refund') loadRefunds(); else if (v === 'notice') loadNotices(); else if (v === 'stats') loadStats(); else if (v === 'cfg') buildCfg(); else loadLog();
+    if (v === 'desk') loadList(S.items.length > 0); else if (v === 'refund') loadRefunds(); else if (v === 'notice') loadNotices(); else if (v === 'stats') loadStats(); else if (v === 'cfg') { buildCfg(); if (S.growAll) S.growAll(); } else loadLog();
   }
   $('nav').addEventListener('click', function(e){ var b = e.target.closest('button'); if (b) setView(b.dataset.v); });
   $('btnRefresh').addEventListener('click', function(){ if (S.view === 'desk') loadList(); else if (S.view === 'refund') loadRefunds(); else if (S.view === 'notice') loadNotices(); else if (S.view === 'stats') loadStats(); else if (S.view === 'log') loadLog(); });

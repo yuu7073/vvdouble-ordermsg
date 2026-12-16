@@ -209,6 +209,13 @@ BASE_CATS.forEach((k) => assert(CATS[k], "bad base cat: " + k));
   const rc = plan("bank_check", { live: true, auto: { bank_check: true }, templates: { bank_recheck: "DEAR 您好\n{問題}\n再麻煩您重新提供" } }, { "問題": ba.ask }, "s");
   assert.ok(rc.mode === "reply" && rc.auto && /銀行代碼 822 是「中國信託」/.test(rc.text) && !/\{/.test(rc.text));
   assert.strictEqual(plan("bank_check", { templates: { bank_recheck: "DEAR\n{問題}" } }, { "問題": "" }, "s").mode, "human");
+  // 12/17 檢查：部分取消不能整筆取消、全形數字、道歉類不加結尾
+  [["我想取消其中一件", "cancel_part"], ["請幫我取消黑色那件", "cancel_part"], ["可以取消一件就好嗎", "cancel_part"], ["幫我取消訂單", "cancel"], ["全部取消 謝謝", "cancel"],
+   ["2件都不要了 麻煩取消", "cancel"], ["麻煩取消這筆訂單", "cancel"]].forEach(([t, c]) => assert.strictEqual(classify({ type: "text", text: t }).cat, c, t));
+  assert.ok(C2.bankCheck("台新銀行 代碼８１２\n帳號２０８８１０００１２３４５６").ok);
+  assert.strictEqual(C2.bankCheck("台新銀行（８２２）２０８８１０００１２３４５６").ok, false);
+  assert.ok(!/２０８８/.test(maskDigits("帳號２０８８１０００１２３４５６")) && /●●●●456/.test(maskDigits("帳號２０８８１０００１２３４５６")));
+  for (let i = 0; i < 30; i++) { const t = plan("defect", { openers: ["DEAR", "DEAR 您好"], closers: ["謝謝您❤️"], templates: { defect: "DEAR 您好 很抱歉\n不好意思造成您困擾" } }, null, "d" + i).text; assert.ok(/困擾$/.test(t), t); }
   // 取件提醒：已付款才出現帶證件
   const ncfg = { templates: { pickup_remind: "DEAR 您好\n訂單包裹已於{到店日}到店嘍\n[已付款]取件時請記得攜帶身分證件呦\n感謝您❤" } };
   const od = (ps) => ({ id: "a".repeat(24), order_number: "1", status: "confirmed", order_payment: { status: ps }, order_delivery: { delivery_type: "pickup", status: "arrived", arrived_at: "2026-12-13T02:00:00Z", name_translations: { "zh-hant": "7-11" } } });

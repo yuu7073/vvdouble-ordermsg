@@ -12,8 +12,8 @@ const { CATS, TEMPLATES, GROUPS, classify, plan, resolveShip, maskDigits, norm }
 const SHOPLINE_TOKEN = defineSecret("SHOPLINE_TOKEN"); // 與官網批次中心共用
 admin.initializeApp();
 
-const VERSION = "2026-12-16r";
-const RULES_V = 9; // 判斷規則改版時加一：還沒處理的訊息會用新規則重新判一次
+const VERSION = "2026-12-17a";
+const RULES_V = 10; // 判斷規則改版時加一：還沒處理的訊息會用新規則重新判一次
 const SL = "https://open.shopline.io/v1";
 const TOOL = "ordermsg";
 const MAX_AUTO_PER_SCAN = 20;
@@ -163,8 +163,11 @@ function nowTaipei() {
 }
 // 把一則退貨申請／匯款資料寫進報表。回傳 "added"｜"updated"｜"exists"
 const REC_CATS = ["return_form", "refund_info", "refund_method", "bank_ask"];
+//   note 以「匯款資料」開頭＝帳號對不上：F 欄留空，免得助理照錯的帳號匯款
 async function recordToSheet(cfg, rows, it, text, cat, note) {
   const p = C.parseReturn(text);
+  const badBank = /^匯款資料/.test(note || "");
+  if (badBank) p.bank = "";
   const orderNumber = String(it.orderNumber || ""), orderId = String(it.orderId || ""), msgId = String(it.msgId || "");
   if (cat === "refund_method" || cat === "bank_ask") { // 客人只回了退款方式 → 寫進這張訂單還沒退款的那一列
     const m = C.pickRefundMethod(text); if (!m) return "failed";
@@ -179,10 +182,12 @@ async function recordToSheet(cfg, rows, it, text, cat, note) {
     const mine = rows.filter((r) => r.orderNumber === orderNumber && !r.refunded);
     const target = mine.filter((r) => !r.bank && r.row).pop();
     if (target) {
+      if (badBank) { if (target.note !== note) { await sheetSet(cfg.sheetId, `K${target.row}`, [note]); target.note = note; } return "updated"; }
       await sheetSet(cfg.sheetId, `E${target.row}:F${target.row}`, [p.method || "匯款", p.bank || norm(text)]);
-      if (note) await sheetSet(cfg.sheetId, `K${target.row}`, [note]);
+      if (/^匯款資料/.test(target.note || "")) { await sheetSet(cfg.sheetId, `K${target.row}`, ["已重新提供匯款資料"]); target.note = ""; }
       target.bank = "x"; return "updated";
     }
+    if (badBank) return "skipped"; // 只有一段對不上的匯款資料：先不登記，等客人重給
     const n1 = await sheetAppend(cfg.sheetId, [nowTaipei(), orderNumber, "", "", p.method || "匯款", p.bank || norm(text), "", false, "", "", note || "只收到匯款資料", orderId, msgId], rows);
     rows.push(C.sheetRow([nowTaipei(), orderNumber, "", "", "匯款", "x", "", false, "", "", "", orderId, msgId], n1));
     return "added";
@@ -208,7 +213,10 @@ async function decide(base, it, cfg, lazyRows, st, text, opt) {
   const oid = it.order_id || it.id;
   const o = opt || {};
   let bankWhy = "", bankAsk = "";
-  if (o.full) { if (cat === "refund_info" || cat === "bank_check" || (cat === "return_form" && base.bank)) { const bc = C.bankCheck(text); if (!bc.ok) { bankWhy = bc.why; bankAsk = bc.ask || ""; } } }
+  if (o.full) {
+    const bankText = cat === "return_form" ? C.parseReturn(text).bank : text; // 退貨申請只看匯款那幾行，商品名稱不算
+    if (cat === "refund_info" || cat === "bank_check" || (cat === "return_form" && base.bank && bankText)) { const bc = C.bankCheck(bankText); if (!bc.ok) { bankWhy = bc.why; bankAsk = bc.ask || ""; } }
+  }
   else { bankWhy = o.bankWhy || ""; bankAsk = o.bankAsk || ""; }
   if (cat === "bank_check" && !bankWhy) cat = o.full ? "refund_info" : "bank_check";
   if (bankWhy && cat === "refund_info") cat = "bank_check"; // 對不上的匯款資料不登記，免得助理照著匯
@@ -231,11 +239,27 @@ async function decide(base, it, cfg, lazyRows, st, text, opt) {
   if (cat === "bank_check") p.why = bankWhy || "匯款資料要確認";
   else if (bankWhy && !p.why) p.why = bankWhy;
   p.bankWhy = bankWhy; p.bankAsk = bankAsk;
+  if (cat === "return_form" && bankWhy && p.mode === "reply") {
+    const rc = recheckTail(cfg, bankAsk);
+    if (rc) p.text = p.text + "\n\n" + rc; else { p.auto = false; } // 沒有「請客人再確認」的範本就不自動送，讓客服看
+  }
   p.done = done;
   if (p.mode === "reply" && st && st.lastTpl === p.tpl && Date.now() - (st.lastTplAt || 0) < DUP_WINDOW) {
     p.mode = "human"; p.auto = false; p.text = ""; p.op = ""; p.why = "這張訂單剛回過同一個範本";
   }
   return p;
+}
+
+// 「匯款資料要確認」範本拿掉開頭稱呼，接在寄回說明後面
+function recheckTail(cfg, ask) {
+  const tpl = norm((cfg.templates || {}).bank_recheck);
+  if (!tpl || !ask) return "";
+  const lines = C.fill(tpl, { "問題": ask }).split("\n");
+  const ops = ["DEAR 您好", "DEAR"].concat(cfg.openers || []).sort((a, b) => b.length - a.length);
+  const first = lines[0].trim(), op = ops.find((o) => first.indexOf(o) === 0);
+  if (op) { const rest = first.slice(op.length).trim(); if (rest) lines[0] = rest; else lines.shift(); }
+  const out = lines.join("\n").trim();
+  return /\{[^{}]+\}/.test(out) ? "" : "另外，" + out;
 }
 
 // ---------- 主動通知：取件提醒、逾期未取退回 ----------
@@ -559,7 +583,8 @@ exports.ordermsg = onRequest(
           const base = baseOf(tr);
           const cat = base.cat === "refund_info" || base.cat === "refund_method" ? base.cat : "return_form";
           const rows = await sheetRows(cfg.sheetId);
-          const bc = cat === "refund_info" || base.bank ? C.bankCheck(tr.text) : { ok: true };
+          const bankText = cat === "return_form" ? C.parseReturn(tr.text).bank : tr.text;
+          const bc = (cat === "refund_info" || base.bank) && bankText ? C.bankCheck(bankText) : { ok: true };
           const result = await recordToSheet(cfg, rows, { orderNumber: String(body.orderNumber || ""), orderId: isId(body.orderId) ? String(body.orderId) : id, msgId: tr.lastId }, tr.text, cat, bc.ok ? "" : "匯款資料請先確認：" + bc.why);
           await db().ref(`/ordermsg/state/${id}`).update({ rec: result });
           await addLog({ src: "manual", convId: id, orderNumber: String(body.orderNumber || ""), cat, act: "recorded", rec: result, by: user.email, status: 0 });
