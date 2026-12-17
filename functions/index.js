@@ -12,7 +12,7 @@ const { CATS, TEMPLATES, GROUPS, classify, plan, resolveShip, maskDigits, norm }
 const SHOPLINE_TOKEN = defineSecret("SHOPLINE_TOKEN"); // 與官網批次中心共用
 admin.initializeApp();
 
-const VERSION = "2026-12-17d";
+const VERSION = "2026-12-17e";
 const RULES_V = 11; // 判斷規則改版時加一：還沒處理的訊息會用新規則重新判一次
 const SL = "https://open.shopline.io/v1";
 const TOOL = "ordermsg";
@@ -188,10 +188,31 @@ async function recordToSheet(cfg, rows, it, text, cat, note) {
       target.bank = "x"; return "updated";
     }
     if (badBank) return "skipped"; // 只有一段對不上的匯款資料：先不登記，等客人重給
+    const filled = mine.filter((r) => r.bank && r.row).pop();
+    if (filled) { // 這張訂單還沒退款的那一列已經有匯款資料：一樣就不動，不一樣就更新同一列，不另外加一列
+      const dg = (v) => C.half(String(v || "")).replace(/\D/g, "");
+      const nb = p.bank || norm(text);
+      if (filled.bank === "x" || dg(filled.bank) === dg(nb)) return "exists";
+      await sheetSet(cfg.sheetId, `E${filled.row}:F${filled.row}`, [p.method || "匯款", nb]);
+      const k = (filled.note ? filled.note + "；" : "") + "客人更新了匯款資料（" + nowTaipei().slice(5, 10) + "）";
+      await sheetSet(cfg.sheetId, `K${filled.row}`, [k]); filled.note = k; filled.bank = "x";
+      return "updated";
+    }
     const n1 = await sheetAppend(cfg.sheetId, [nowTaipei(), orderNumber, "", "", p.method || "匯款", p.bank || norm(text), "", false, "", "", note || "只收到匯款資料", orderId, msgId], rows);
     rows.push(C.sheetRow([nowTaipei(), orderNumber, "", "", "匯款", "x", "", false, "", "", "", orderId, msgId], n1));
     return "added";
   }
+  const open = rows.filter((r) => r.orderNumber === orderNumber && !r.refunded && r.row);
+  const half = open.filter((r) => !r.items).pop();
+  if (half) { // 之前只收到匯款資料或退款方式的那一列：把退貨品項補進去，不另外加一列
+    await sheetSet(cfg.sheetId, `C${half.row}:D${half.row}`, [p.items, p.reason]);
+    if (p.method && !half.method) { await sheetSet(cfg.sheetId, `E${half.row}`, [p.method]); half.method = p.method; }
+    if (p.bank && !half.bank) { await sheetSet(cfg.sheetId, `F${half.row}`, [p.bank]); half.bank = "x"; }
+    await sheetSet(cfg.sheetId, `K${half.row}`, [note || ""]); half.note = note || ""; half.items = p.items || "x";
+    return "updated";
+  }
+  const dup = open.filter((r) => r.items).pop();
+  if (dup) note = [note, "同一張訂單還有另一筆未退款的登記（第 " + dup.row + " 列），請確認是否重複"].filter(Boolean).join("；");
   const n2 = await sheetAppend(cfg.sheetId, [nowTaipei(), orderNumber, p.items, p.reason, p.method, p.bank, "", false, "", "", note || "", orderId, msgId], rows);
   rows.push(C.sheetRow([nowTaipei(), orderNumber, p.items, p.reason, p.method, p.bank ? "x" : "", "", false, "", "", "", orderId, msgId], n2));
   return "added";
@@ -374,7 +395,7 @@ async function runScan(by) {
       continue;
     }
     // 走到這裡：最後一則是客人，或最後一則只是內部備註、底下還有客人訊息沒被回覆
-    if (!redo && st && tr && tr.lastId && (st.custMsgId === tr.lastId || st.lastMsgId === tr.lastId)) {
+    if (!redo && st && st.act && tr && tr.lastId && (st.custMsgId === tr.lastId || st.lastMsgId === tr.lastId)) {
       await ref.update({ lastMsgId: lm.id, custMsgId: tr.lastId, under: !fromCustomer }); // 同一則客人訊息之前處理過，只是多了備註
       continue;
     }
@@ -389,8 +410,11 @@ async function runScan(by) {
       await ref.set(Object.assign({ lastMsgId: lm.id, custMsgId: (tr && tr.lastId) || "", act: "merchant", cat: p.cat, at: Date.now(), orderNumber: it.order_number || "" }, keep));
       continue;
     }
+    const custId = (tr && tr.lastId) || lm.id;
+    const prevRec = st && st.rec && st.custMsgId === custId ? st.rec : "";
+    const recDone = ["added", "updated", "exists"].indexOf(prevRec) >= 0; // 這一則之前登記過了（排程或客服手動）
     let rec = "";
-    if (cfg.record && cfg.sheetId && REC_CATS.indexOf(p.cat) >= 0) {
+    if (cfg.record && cfg.sheetId && REC_CATS.indexOf(p.cat) >= 0 && !recDone) {
       try { rec = await recordToSheet(cfg, await lazyRows(), { orderNumber: it.order_number, orderId: oid, msgId: (tr && tr.lastId) || lm.id }, text, p.cat, p.bankWhy ? "匯款資料請先確認：" + p.bankWhy : ""); if (rec !== "exists") out.recorded++; }
       catch (e) { rec = "failed"; console.error("record", e.message); }
     }
@@ -398,7 +422,7 @@ async function runScan(by) {
     let status = 0, op = "";
     // 回覆內容寫的是「已登記」，所以一定要真的寫進報表才自動回
     const needRec = REC_CATS.indexOf(p.cat) >= 0;
-    const recOk = rec === "added" || rec === "updated" || rec === "exists";
+    const recOk = recDone || rec === "added" || rec === "updated" || rec === "exists";
     if (p.mode === "reply" && p.auto && (!needRec || recOk) && out.sent < MAX_AUTO_PER_SCAN) {
       let go = true;
       if (p.op === "cancel") { op = "cancel"; const c = await cancelOrder(oid); status = c.status; if (!c.ok) { go = false; act = "failed"; } }
@@ -409,7 +433,7 @@ async function runScan(by) {
       }
     }
     out[act]++;
-    await ref.set(Object.assign({ lastMsgId: lm.id, custMsgId: (tr && tr.lastId) || lm.id, under: !fromCustomer, msgAt: lm.created_at || "", cat: p.cat, baseCat: base.cat, bank: !!base.bank, bankWhy: p.bankWhy || "", bankAsk: p.bankAsk || "", urgent: !!base.urgent, rv: RULES_V, act, rec: rec || (redo && st.rec) || "", at: Date.now(), orderNumber: it.order_number || "" }, keep));
+    await ref.set(Object.assign({ lastMsgId: lm.id, custMsgId: (tr && tr.lastId) || lm.id, under: !fromCustomer, msgAt: lm.created_at || "", cat: p.cat, baseCat: base.cat, bank: !!base.bank, bankWhy: p.bankWhy || "", bankAsk: p.bankAsk || "", urgent: !!base.urgent, rv: RULES_V, act, rec: rec || prevRec || "", at: Date.now(), orderNumber: it.order_number || "" }, keep));
     if (!redo || act === "sent" || act === "failed" || (rec && rec !== "exists")) await addLog({ src: "scan", convId: it.id, orderNumber: it.order_number || "", cat: p.cat, act, rec, op, tpl: act === "sent" ? p.tpl : "", msgAt: lm.created_at || "", by: by || "排程", status });
   }
   // 助理在報表勾了「已退款」→ 通知客人
@@ -603,7 +627,7 @@ exports.ordermsg = onRequest(
           const bankText = cat === "return_form" ? C.parseReturn(tr.text).bank : tr.text;
           const bc = (cat === "refund_info" || base.bank) && bankText ? C.bankCheck(bankText) : { ok: true };
           const result = await recordToSheet(cfg, rows, { orderNumber: String(body.orderNumber || ""), orderId: isId(body.orderId) ? String(body.orderId) : id, msgId: tr.lastId }, tr.text, cat, bc.ok ? "" : "匯款資料請先確認：" + bc.why);
-          await db().ref(`/ordermsg/state/${id}`).update({ rec: result });
+          await db().ref(`/ordermsg/state/${id}`).update({ rec: result, custMsgId: tr.lastId || "" });
           await addLog({ src: "manual", convId: id, orderNumber: String(body.orderNumber || ""), cat, act: "recorded", rec: result, by: user.email, status: 0 });
           return res.json({ ok: true, result });
         }
