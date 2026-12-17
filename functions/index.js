@@ -12,7 +12,7 @@ const { CATS, TEMPLATES, GROUPS, classify, plan, resolveShip, maskDigits, norm }
 const SHOPLINE_TOKEN = defineSecret("SHOPLINE_TOKEN"); // 與官網批次中心共用
 admin.initializeApp();
 
-const VERSION = "2026-12-17c";
+const VERSION = "2026-12-17d";
 const RULES_V = 11; // 判斷規則改版時加一：還沒處理的訊息會用新規則重新判一次
 const SL = "https://open.shopline.io/v1";
 const TOOL = "ordermsg";
@@ -353,7 +353,10 @@ async function runScan(by) {
     const lm = it.last_message;
     const st = state[it.id] || null;
     const settled = st && ["sent", "handled", "merchant", "recat"].indexOf(st.act) >= 0;
-    const redo = !!(st && st.lastMsgId === lm.id && !settled && st.rv !== RULES_V && !st.manual); // 規則改版後重判，不重複記紀錄
+    const same = !!(st && st.lastMsgId === lm.id && !settled && !st.manual);
+    // 開了自動登記之後，還在待處理、之前沒登記到（或登記失敗）的，補登記一次
+    const catchUp = same && cfg.record && !!cfg.sheetId && REC_CATS.indexOf(st.cat) >= 0 && (!st.rec || st.rec === "failed");
+    const redo = (same && st.rv !== RULES_V) || catchUp; // 規則改版後重判，不重複記紀錄
     if (st && st.lastMsgId === lm.id && !redo) continue; // 這一則已經看過
     const ref = db().ref(`/ordermsg/state/${it.id}`);
     const keep = st && st.lastTpl ? { lastTpl: st.lastTpl, lastTplAt: st.lastTplAt || 0 } : {};
@@ -407,7 +410,7 @@ async function runScan(by) {
     }
     out[act]++;
     await ref.set(Object.assign({ lastMsgId: lm.id, custMsgId: (tr && tr.lastId) || lm.id, under: !fromCustomer, msgAt: lm.created_at || "", cat: p.cat, baseCat: base.cat, bank: !!base.bank, bankWhy: p.bankWhy || "", bankAsk: p.bankAsk || "", urgent: !!base.urgent, rv: RULES_V, act, rec: rec || (redo && st.rec) || "", at: Date.now(), orderNumber: it.order_number || "" }, keep));
-    if (!redo || act === "sent" || act === "failed") await addLog({ src: "scan", convId: it.id, orderNumber: it.order_number || "", cat: p.cat, act, rec, op, tpl: act === "sent" ? p.tpl : "", msgAt: lm.created_at || "", by: by || "排程", status });
+    if (!redo || act === "sent" || act === "failed" || (rec && rec !== "exists")) await addLog({ src: "scan", convId: it.id, orderNumber: it.order_number || "", cat: p.cat, act, rec, op, tpl: act === "sent" ? p.tpl : "", msgAt: lm.created_at || "", by: by || "排程", status });
   }
   // 助理在報表勾了「已退款」→ 通知客人
   if (cfg.sheetId) {
