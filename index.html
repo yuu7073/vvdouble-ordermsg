@@ -153,6 +153,12 @@ input,textarea{font:inherit;color:inherit}
 .bars .bd{font-size:11.5px;color:var(--mute);font-variant-numeric:tabular-nums;line-height:1}
 td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .recat{flex:none;height:30px;border:1px solid var(--line);border-radius:8px;background:#fff;font:inherit;font-size:12px;color:var(--ink);padding:0 6px;max-width:120px}
+.ck{width:16px;height:16px;margin:0;vertical-align:middle;accent-color:var(--ink);cursor:pointer}
+.ck:disabled{cursor:default}
+td.ckc,th.ckc{width:34px;padding-right:0}
+td.ckc label{display:flex;align-items:center;height:30px;cursor:pointer}
+#ntBody td{vertical-align:middle}
+tr.sel td{background:var(--soft)}
 .mini b{display:block;font-size:20px;line-height:1.2;font-variant-numeric:tabular-nums}
 .mini span{color:var(--mute);font-size:12px}
 table{width:100%;border-collapse:collapse}
@@ -323,8 +329,9 @@ td.nw{white-space:nowrap;font-variant-numeric:tabular-nums}
         <div class="mini"><b id="ntSent">0</b><span>已發</span></div>
       </div>
       <div class="sp"></div><span class="who" id="ntMsg"></span>
+      <button class="btn pri" id="ntBatch" type="button">發送已選</button>
     </div></div>
-    <div class="box" style="padding:4px 8px 8px;overflow:auto"><table><thead><tr><th>類型</th><th>訂單</th><th>取貨方式</th><th>到店日</th><th>退回日</th><th>狀態</th><th></th></tr></thead><tbody id="ntBody"></tbody></table></div>
+    <div class="box" style="padding:4px 8px 8px;overflow:auto"><table><thead><tr><th class="ckc"><input type="checkbox" class="ck" id="ntAll" aria-label="全選"></th><th>類型</th><th>訂單</th><th>取貨方式</th><th>到店日</th><th>退回日</th><th>狀態</th><th></th></tr></thead><tbody id="ntBody"></tbody></table></div>
   </div></section>
 
   <!-- 統計 -->
@@ -694,22 +701,49 @@ var VVAuth = (function(){
   }
 
   /* ---------- 通知 ---------- */
+  var NT = { sel: {}, rows: [], busy: false, armed: false, tm: null };
+  function ntKey(r){ return r.orderId + '|' + r.kind; }
+  function ntCan(r){ return !r.sentAt && r.ready; }
+  function ntPicked(){ return NT.rows.filter(function(r){ return ntCan(r) && NT.sel[ntKey(r)]; }); }
+  /* 勾選只更新數字和樣式，不重畫表格 */
+  function ntSync(){
+    var can = NT.rows.filter(ntCan), n = ntPicked().length, all = $('ntAll'), b = $('ntBatch');
+    all.checked = can.length > 0 && n === can.length; all.indeterminate = n > 0 && n < can.length; all.disabled = NT.busy || !can.length;
+    if (!NT.busy) { NT.armed = false; clearTimeout(NT.tm); b.className = 'btn pri'; b.textContent = n ? '發送已選 ' + n + ' 則' : '發送已選'; b.style.display = can.length ? '' : 'none'; }
+    [].forEach.call($('ntBody').querySelectorAll('tr[data-k]'), function(tr){ tr.classList.toggle('sel', !!NT.sel[tr.dataset.k]); });
+  }
+  function ntCount(){
+    $('ntRemind').textContent = NT.rows.filter(function(r){ return r.kind === 'pickup_remind' && !r.sentAt; }).length;
+    $('ntOverdue').textContent = NT.rows.filter(function(r){ return r.kind === 'overdue_notice' && !r.sentAt; }).length;
+    $('ntSent').textContent = NT.rows.filter(function(r){ return r.sentAt; }).length;
+  }
+  function ntDone(k){ // 這一列發完了：拿掉勾選框和發送鈕
+    NT.rows.forEach(function(r){ if (ntKey(r) === k) r.sentAt = Date.now(); }); delete NT.sel[k];
+    var tr = $('ntBody').querySelector('tr[data-k="' + k + '"]'); if (tr) { tr.firstChild.textContent = ''; tr.lastChild.textContent = ''; }
+  }
+  function ntLock(on){ NT.busy = on; [].forEach.call($('ntBody').querySelectorAll('input.ck, button.btn'), function(x){ x.disabled = on; }); $('ntAll').disabled = on; $('ntBatch').disabled = on; }
+  function ntPill(k, cls, text){ var tr = $('ntBody').querySelector('tr[data-k="' + k + '"]'); if (!tr) return; var p = tr.querySelector('td.ntst .pill'); p.className = 'pill ' + cls; p.textContent = text; }
   async function loadNotices(){
-    var tb = $('ntBody'); tb.textContent = ''; $('ntMsg').textContent = '讀取中'; $('ntMsg').className = 'who';
-    function empty(t, cls){ var tr = h('tr'); var td = h('td', cls || 'empty', t); td.colSpan = 7; tr.appendChild(td); tb.appendChild(tr); }
+    var tb = $('ntBody'); tb.textContent = ''; $('ntMsg').textContent = '讀取中'; $('ntMsg').className = 'who'; NT.rows = []; ntSync();
+    function empty(t, cls){ var tr = h('tr'); var td = h('td', cls || 'empty', t); td.colSpan = 8; tr.appendChild(td); tb.appendChild(tr); }
     try {
       var j = await VVAuth.call('notices'); var rows = j.rows || []; $('ntMsg').textContent = '到店後第 ' + j.remindDay + ' 天提醒';
-      $('ntRemind').textContent = rows.filter(function(r){ return r.kind === 'pickup_remind' && !r.sentAt; }).length;
-      $('ntOverdue').textContent = rows.filter(function(r){ return r.kind === 'overdue_notice' && !r.sentAt; }).length;
-      $('ntSent').textContent = rows.filter(function(r){ return r.sentAt; }).length;
+      NT.rows = rows; ntCount();
       if (!rows.length) empty('目前沒有要通知的訂單');
-      rows.sort(function(a, b){ return (a.sentAt ? 1 : 0) - (b.sentAt ? 1 : 0) || (a.kind < b.kind ? 1 : -1); }).forEach(function(r){
-        var tr = h('tr'); var k = h('td', 'nw'); k.appendChild(h('span', 'pill ' + (r.kind === 'overdue_notice' ? 'warn' : 'blue'), S.noticeLabels[r.kind] || r.kind)); tr.appendChild(k);
+      rows.sort(function(a, b){ return (a.sentAt ? 1 : 0) - (b.sentAt ? 1 : 0) || (a.kind < b.kind ? 1 : -1); });
+      NT.rows = rows; var keep = {}; rows.forEach(function(r){ if (ntCan(r) && NT.sel[ntKey(r)]) keep[ntKey(r)] = 1; }); NT.sel = keep;
+      rows.forEach(function(r){
+        var key = ntKey(r); var tr = h('tr'); tr.dataset.k = key;
+        var ck = h('td', 'ckc');
+        if (ntCan(r)) { var lb = h('label'); var cb = h('input'); cb.type = 'checkbox'; cb.className = 'ck'; cb.checked = !!NT.sel[key]; cb.setAttribute('aria-label', '選 ' + r.orderNumber);
+          cb.addEventListener('change', function(){ if (cb.checked) NT.sel[key] = 1; else delete NT.sel[key]; ntSync(); }); lb.appendChild(cb); ck.appendChild(lb); }
+        tr.appendChild(ck);
+        var k = h('td', 'nw'); k.appendChild(h('span', 'pill ' + (r.kind === 'overdue_notice' ? 'warn' : 'blue'), S.noticeLabels[r.kind] || r.kind)); tr.appendChild(k);
         var on = h('td', 'nw'); var a = h('a', '', r.orderNumber); a.href = ADMIN_ORDER + encodeURIComponent(r.orderId); a.style.color = 'inherit'; a.target = '_blank'; a.rel = 'noopener'; on.appendChild(a); tr.appendChild(on);
         tr.appendChild(h('td', '', r.via)); tr.appendChild(h('td', 'nw', r.arrived)); tr.appendChild(h('td', 'nw', r.returned));
-        var st = h('td', 'nw'); st.appendChild(h('span', 'pill ' + (r.sentAt ? 'ok' : r.ready ? '' : 'warn'), r.sentAt ? (r.sentBy === '客服已通知' ? '客服已通知' : '已發 ' + fmt(r.sentAt)) : r.ready ? '待發' : r.why)); tr.appendChild(st);
+        var st = h('td', 'nw ntst'); st.appendChild(h('span', 'pill ' + (r.sentAt ? 'ok' : r.ready ? '' : 'warn'), r.sentAt ? (r.sentBy === '客服已通知' ? '客服已通知' : '已發 ' + fmt(r.sentAt)) : r.ready ? '待發' : r.why)); tr.appendChild(st);
         var op = h('td', 'nw');
-        if (!r.sentAt && r.ready) {
+        if (ntCan(r)) {
           var b = h('button', 'btn', '發送'); var armed = false, tm = null;
           b.addEventListener('click', async function(){
             if (!armed) { armed = true; b.textContent = '確定發給客人'; b.className = 'btn warn'; tm = setTimeout(function(){ armed = false; b.textContent = '發送'; b.className = 'btn'; }, 4000); return; }
@@ -721,8 +755,40 @@ var VVAuth = (function(){
         }
         tr.appendChild(op); tb.appendChild(tr);
       });
+      ntSync();
     } catch (e) { $('ntMsg').textContent = ''; empty(e.message, 'empty err'); }
   }
+  $('ntAll').addEventListener('change', function(){
+    var on = $('ntAll').checked; NT.sel = {};
+    if (on) NT.rows.filter(ntCan).forEach(function(r){ NT.sel[ntKey(r)] = 1; });
+    [].forEach.call($('ntBody').querySelectorAll('input.ck'), function(cb){ cb.checked = on; });
+    ntSync();
+  });
+  $('ntBatch').addEventListener('click', async function(){
+    var b = $('ntBatch'), pick = ntPicked();
+    if (NT.busy) return;
+    if (!pick.length) { toast('先勾選要發送的訂單', true); return; }
+    if (!NT.armed) { NT.armed = true; b.className = 'btn warn'; b.textContent = '確定發給 ' + pick.length + ' 位客人'; NT.tm = setTimeout(ntSync, 5000); return; }
+    clearTimeout(NT.tm); NT.armed = false; ntLock(true);
+    var done = 0, ok = 0, bad = 0, already = 0;
+    pick.forEach(function(r){ ntPill(ntKey(r), '', '排隊中'); });
+    for (var i = 0; i < pick.length; i += 10) {
+      var part = pick.slice(i, i + 10);
+      b.textContent = '發送中 ' + done + '/' + pick.length;
+      part.forEach(function(r){ ntPill(ntKey(r), 'blue', '發送中'); });
+      try {
+        var j = await VVAuth.call('sendNotices', { items: part.map(function(r){ return { orderId: r.orderId, kind: r.kind }; }) });
+        (j.results || []).forEach(function(x){
+          var k = x.orderId + '|' + x.kind; done++;
+          if (x.ok) { if (x.result === 'already') { already++; ntPill(k, 'ok', '之前已通知'); } else { ok++; ntPill(k, 'ok', '已發'); } ntDone(k); }
+          else { bad++; ntPill(k, 'bad', x.why || '失敗'); }
+        });
+      } catch (e) { part.forEach(function(r){ bad++; done++; ntPill(ntKey(r), 'bad', e.message || '失敗'); }); }
+    }
+    ntLock(false);
+    toast('已發 ' + ok + ' 則' + (already ? '，' + already + ' 則之前已通知' : '') + (bad ? '，' + bad + ' 則沒發成功' : ''), bad > 0);
+    ntCount(); ntSync();
+  });
 
   /* ---------- 統計 ---------- */
   function mins(n){ if (n == null) return ''; return n < 60 ? n + ' 分' : Math.floor(n / 60) + ' 小時 ' + (n % 60) + ' 分'; }

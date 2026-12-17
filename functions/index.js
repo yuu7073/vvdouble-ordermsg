@@ -12,7 +12,7 @@ const { CATS, TEMPLATES, GROUPS, classify, plan, resolveShip, maskDigits, norm }
 const SHOPLINE_TOKEN = defineSecret("SHOPLINE_TOKEN"); // 與官網批次中心共用
 admin.initializeApp();
 
-const VERSION = "2026-12-17e";
+const VERSION = "2026-12-17f";
 const RULES_V = 11; // 判斷規則改版時加一：還沒處理的訊息會用新規則重新判一次
 const SL = "https://open.shopline.io/v1";
 const TOOL = "ordermsg";
@@ -649,6 +649,24 @@ exports.ordermsg = onRequest(
           const r = await sendNotice(c, cfg, user.email);
           if (!r.ok) return res.status(502).json({ error: r.why });
           return res.json({ ok: true, result: r.result });
+        }
+
+        // 批次發通知：一次最多 10 張（前端會分批），每張都要在目前的清單裡；回報每一張的結果
+        case "sendNotices": {
+          const cfg = await loadConfig();
+          const seen = {};
+          const items = (Array.isArray(body.items) ? body.items : []).slice(0, 10).map((x) => ({ orderId: String((x || {}).orderId || ""), kind: String((x || {}).kind || "") }))
+            .filter((x) => { const k = x.orderId + "|" + x.kind; if (seen[k]) return false; seen[k] = 1; return true; });
+          if (!items.length) return res.status(400).json({ error: "沒有選訂單" });
+          const cands = await noticeCandidates(cfg);
+          const results = [];
+          for (const it of items) {
+            const c = isId(it.orderId) && C.NOTICE_LABEL[it.kind] ? cands.find((x) => x.orderId === it.orderId && x.kind === it.kind) : null;
+            if (!c) { results.push({ orderId: it.orderId, kind: it.kind, ok: false, why: "現在不在通知清單裡" }); continue; }
+            try { const r = await sendNotice(c, cfg, user.email); results.push({ orderId: it.orderId, kind: it.kind, ok: !!r.ok, result: r.result || "", why: r.why || "" }); }
+            catch (e) { console.error("sendNotices", e.message); results.push({ orderId: it.orderId, kind: it.kind, ok: false, why: "發送失敗" }); }
+          }
+          return res.json({ ok: true, results });
         }
 
         // 報表摘要（不回傳匯款資料內容）
