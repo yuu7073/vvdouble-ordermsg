@@ -382,15 +382,34 @@ function bankCheck(text) {
 // 把客人的退貨訊息拆成報表欄位（拆不準的留給客服修，原文都在品項欄）
 function parseReturn(text) {
   const lines = norm(text).split("\n").map((l) => l.trim()).filter(Boolean);
-  const bank = [], reasons = [], items = []; let method = "";
-  const pickMethod = (l) => {
-    const hits = [/刷退|退刷|信用卡/.test(l) ? "退刷" : "", /購物金/.test(l) ? "購物金" : "", /匯款|轉帳/.test(l) ? "匯款" : ""].filter(Boolean);
-    return hits.length === 1 ? hits[0] : "";
-  };
+  const bank = [], reasons = [], items = []; let method = "", lastBank = false;
+  const methodHits = (l) => [/刷退|退刷|信用卡/.test(l) ? "退刷" : "", /購物金/.test(l) ? "購物金" : "", /匯款|轉帳/.test(l) ? "匯款" : ""].filter(Boolean);
+  const BANKWORD = /銀行|郵局|戶名|代碼|代號|帳戶|帳號|匯入|農會|漁會|信合社|信用合作社/;
+  const hasBankName = (l) => { const low = l.toLowerCase(); return Object.keys(BANKS).some((c) => BANKS[c].some((x) => low.indexOf(x.toLowerCase()) >= 0)); };
+  // 整行只有一串帳號（10 到 16 碼；手機號碼、訂單編號不算）
+  const acctLike = (l) => { const d = half(l).replace(/[\s\-－—–]/g, ""); return /^\d{10,16}$/.test(d) && !/^09\d{8}$/.test(d); };
   lines.forEach((l) => {
+    const wasBank = lastBank; lastBank = false;
     if (/請勿以圖片|如欲申請匯款|請協助提供以下資訊/.test(l)) return;
-    if (/退款方式/.test(l)) { const m = pickMethod(l.replace(/退款方式(?:\(擇一\))?\s*[:：]?/, "")); if (m) method = m; return; }
-    if (/銀行|郵局|戶名|代碼|帳戶|帳號|匯入/.test(l)) { bank.push(l); return; }
+    // 客人把客服的問句整段貼回來再填：問句本身不是品項
+    if (/小幫手這邊要做退貨申請|要先和您確認|再麻煩回[覆復]以便|謝謝配合/.test(l)) return;
+    if (/退款方式/.test(l)) {
+      const rest = l.replace(/^\d+\s*[.、)]\s*/, "").replace(/退款方式(?:\s*[（(]擇一[）)])?\s*[:：]?\s*/, "");
+      const hits = methodHits(rest);
+      if (hits.length > 1) return;                       // 沒填，還是客服問句裡的「購物金/退刷/匯款」
+      if (hits.length === 1) method = hits[0];
+      if (hits[0] === "退刷" || hits[0] === "購物金") return;
+      // 同一行接著寫銀行資料（退款方式:中國信託代號822、退款方式:匯款-玉山808 0123…）
+      const tail = rest.replace(/^(?:銀行)?(?:匯款|轉帳)\s*[-－—–:：,，、]*\s*/, "").trim();
+      if (tail && (BANKWORD.test(tail) || hasBankName(tail) || /\d{3,}/.test(half(tail)))) { bank.push(tail); lastBank = true; }
+      return;
+    }
+    const itemLine = /款式|名稱|數量|原因/.test(l);
+    if (BANKWORD.test(l) || (!itemLine && hasBankName(l)) || acctLike(l)) { bank.push(l); lastBank = true; return; }
+    // 帳號下一行單獨寫的戶名
+    if (wasBank && /^[\u4e00-\u9fff]{2,4}$/.test(l) && !/謝謝|感謝|麻煩|您好|你好/.test(l)) { bank.push(l); return; }
+    // 整行只寫退款方式（「匯款-」「購物金」）
+    if (/^(?:匯款|轉帳|購物金|退刷|刷退)\s*[-－—–:：]?$/.test(l)) { if (!method) method = methodHits(l)[0] || ""; lastBank = /匯款|轉帳/.test(l); return; }
     const r = l.match(/原因\s*[:：]\s*(.+)/);
     if (r) { reasons.push(r[1].trim()); return; }
     if (/^(?:您好|你好|哈囉|謝謝|感謝|麻煩|我要退貨|想退貨|不好意思)[\s~～!！。，,]*$/.test(l)) return;

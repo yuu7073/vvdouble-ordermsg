@@ -235,4 +235,12 @@ BASE_CATS.forEach((k) => assert(CATS[k], "bad base cat: " + k));
   // 新類別都排得進畫面
   ["thanks", "bank_check"].forEach((k) => { assert.ok(CATS[k]); assert.ok(GROUPS.some((g) => g.cats.indexOf(k) >= 0), k); assert.ok(TEMPLATES[CATS[k].tpl]); assert.ok(TPL_SHORT[CATS[k].tpl]); });
 }
+// 12/18：退款方式那一行直接寫銀行、帳號和戶名各自一行，都要進匯款資料欄
+{ const pr = C2.parseReturn("小幫手這邊要做退貨申請的紀錄\n要先和您確認\n正確的款式名稱:針織外套-深灰\n數量:1\n原因:不適合針織\n退款方式:中國信託代號822\n123456789012\n王小明");
+  assert.strictEqual(pr.method, "匯款"); assert.strictEqual(pr.bank, "中國信託代號822\n123456789012\n王小明"); assert.strictEqual(pr.items, "正確的款式名稱:針織外套-深灰\n數量:1"); assert.strictEqual(C2.bankCheck(pr.bank).ok, true);
+  const p2 = C2.parseReturn("款式名稱:鞋\n數量:1\n原因:太大\n退款方式:\n匯款-\n銀行代碼：連線商業銀行（824）\n帳號：111001656380"); assert.strictEqual(p2.method, "匯款"); assert(!/匯款/.test(p2.items)); assert(/824/.test(p2.bank));
+  const p3 = C2.parseReturn("款式名稱：測試\n數量：1\n原因:(尺寸不合)\n退款方式:(購物金/退刷/匯款-銀行代碼+銀行帳號)"); assert.strictEqual(p3.method, ""); assert.strictEqual(p3.bank, "");
+  const p4 = C2.parseReturn("1.款式名稱:牛仔褲\n2.數量: 1\n3.退貨原因: 不合適\n4.退款方式(擇一)：匯款 中國信託（822）1234-5678-9012 戶名王小明"); assert.strictEqual(p4.method, "匯款"); assert.strictEqual(p4.bank, "中國信託（822）1234-5678-9012 戶名王小明"); assert.strictEqual(C2.bankCheck(p4.bank).ok, true);
+  const p5 = C2.parseReturn("款式名稱:外套\n數量:1\n原因:太大\n退款方式:購物金\n0912345678"); assert.strictEqual(p5.method, "購物金"); assert.strictEqual(p5.bank, "");
+  const p6 = C2.parseReturn("款式名稱:外套\n原因:太大\n退款方式：退刷"); assert.strictEqual(p6.method, "退刷"); assert.strictEqual(p6.bank, ""); }
 console.log("ok", cases.length + 58, "checks");
