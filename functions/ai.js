@@ -71,7 +71,7 @@ const SYSTEM = [
   "- 客人常常把客服的問句整段複製貼上再填答案，貼回來的問句不代表客人在問那件事。",
   "- 只有退貨資料裡順便說謝謝，還是 return_form；只有一件事就不要選 multi。",
   "",
-  "二、每一行的欄位（lines）：<客人留言> 每一行前面有編號，請照順序給每一行一個欄位，數量要和行數一樣：",
+  "二、每一行的欄位（lines）：<客人留言> 每一行前面有編號，請用「編號: 欄位」的方式給每一個編號一個欄位，每個編號都要有、不能多也不能少：",
   "- item：要退的款式名稱、顏色、尺寸",
   "- qty：數量",
   "- reason：退貨原因",
@@ -84,7 +84,7 @@ const SYSTEM = [
   "三、method：客人選的退款方式，只能是「匯款」「退刷」「購物金」或空字串。有提供銀行帳戶就是「匯款」。",
   "",
   "只輸出一個 JSON 物件，不要有其他文字：",
-  '{"cat":"…","lines":["item","qty",…],"method":"…"}',
+  '{"cat":"…","lines":{"1":"item","2":"qty","3":"reason"},"method":"…"}',
 ]).join("\n");
 
 function buildUser(text, prev, hasImage) {
@@ -100,7 +100,10 @@ function parseReply(txt, nLines) {
   const o = JSON.parse(m[0]);
   const cat = String(o.cat || "");
   if (CAT_KEYS.indexOf(cat) < 0) throw new Error("AI 回了不存在的類別");
-  let lines = Array.isArray(o.lines) ? o.lines.map((x) => (FIELDS.indexOf(String(x)) >= 0 ? String(x) : "other")) : [];
+  const fld = (x) => (FIELDS.indexOf(String(x)) >= 0 ? String(x) : "other");
+  let lines = [];
+  if (Array.isArray(o.lines)) lines = o.lines.map(fld);
+  else if (o.lines && typeof o.lines === "object") { for (let i = 1; i <= nLines; i++) { if (o.lines[i] == null) { lines = []; break; } lines.push(fld(o.lines[i])); } if (Object.keys(o.lines).length !== nLines) lines = []; }
   if (lines.length !== nLines) lines = []; // 行數對不上就不用它拆欄位
   const method = ["匯款", "退刷", "購物金"].indexOf(String(o.method || "")) >= 0 ? String(o.method) : "";
   return { cat, lines, method };
@@ -136,6 +139,7 @@ async function judge(key, input, fetchImpl) {
     if (!r.ok || j.error) throw new Error("AI 服務回應 " + r.status + "：" + String((j.error && (j.error.type + " " + j.error.message)) || "").slice(0, 200));
     const txt = (j.content || []).filter((b) => b && b.type === "text").map((b) => b.text || "").join("\n");
     const out = parseReply(txt, lines.length);
+    out.raw = txt.replace(/\s+/g, " ").slice(0, 400); out.n = lines.length;
     out.usage = { in: (j.usage || {}).input_tokens || 0, out: (j.usage || {}).output_tokens || 0 };
     return out;
   } finally { clearTimeout(tm); }

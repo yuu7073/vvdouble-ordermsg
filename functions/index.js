@@ -14,7 +14,7 @@ const SHOPLINE_TOKEN = defineSecret("SHOPLINE_TOKEN"); // 與官網批次中心�
 const ANTHROPIC_KEY = defineSecret("ANTHROPIC_KEY"); // 與官網批次中心共用；AI 判讀用
 admin.initializeApp();
 
-const VERSION = "2026-12-18c";
+const VERSION = "2026-12-18d";
 const RULES_V = 13; // 判斷規則改版時加一：還沒處理的訊息會用新規則重新判一次
 const SL = "https://open.shopline.io/v1";
 const TOOL = "ordermsg";
@@ -722,7 +722,7 @@ exports.ordermsg = onRequest(
             const a = await AI.judge(key, { text, prev });
             const pa = AI.parseWithLabels(text, a.lines, a.method), pr = C.parseReturn(text);
             const mk = (x) => x ? { items: maskDigits(x.items), reason: x.reason, method: x.method, bank: maskDigits(x.bank), bankOk: x.bank ? C.bankCheck(x.bank).ok : null } : null;
-            return res.json({ ok: true, model: AI.MODEL, rule: rule.cat, ai: a.cat, same: AI.agree(rule.cat, a.cat), lines: a.lines, sent: AI.buildUser(text, prev).content, parseRule: mk(pr), parseAI: mk(pa), usage: a.usage });
+            return res.json({ ok: true, model: AI.MODEL, rule: rule.cat, ai: a.cat, same: AI.agree(rule.cat, a.cat), lines: a.lines, n: a.n, raw: a.raw, sent: AI.buildUser(text, prev).content, parseRule: mk(pr), parseAI: mk(pa), usage: a.usage });
           } catch (e) { return res.json({ ok: true, rule: rule.cat, err: String(e.message || e).slice(0, 300) }); }
         }
 
