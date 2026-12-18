@@ -243,4 +243,16 @@ BASE_CATS.forEach((k) => assert(CATS[k], "bad base cat: " + k));
   const p4 = C2.parseReturn("1.款式名稱:牛仔褲\n2.數量: 1\n3.退貨原因: 不合適\n4.退款方式(擇一)：匯款 中國信託（822）1234-5678-9012 戶名王小明"); assert.strictEqual(p4.method, "匯款"); assert.strictEqual(p4.bank, "中國信託（822）1234-5678-9012 戶名王小明"); assert.strictEqual(C2.bankCheck(p4.bank).ok, true);
   const p5 = C2.parseReturn("款式名稱:外套\n數量:1\n原因:太大\n退款方式:購物金\n0912345678"); assert.strictEqual(p5.method, "購物金"); assert.strictEqual(p5.bank, "");
   const p6 = C2.parseReturn("款式名稱:外套\n原因:太大\n退款方式：退刷"); assert.strictEqual(p6.method, "退刷"); assert.strictEqual(p6.bank, ""); }
+// 12/18：客人回答客服的提問（提到出貨但不是在問時間）不可以套出貨時間範本
+for (const t of ["那就原定單出貨吧⋯⋯辛苦您了，感謝您", "不用改了照原訂單寄出", "好 那就維持原訂單出貨"]) assert.notStrictEqual(C2.classify({ type: "text", text: t }).cat, "ship_time", t);
+for (const t of ["請問什麼時候出貨", "甚麼時候出貨", "想問出貨時間", "何時會寄出", "出貨了嗎", "預計哪天出貨"]) assert.strictEqual(C2.classify({ type: "text", text: t }).cat, "ship_time", t);
+// 12/18：客服問維持原訂單還是取消，客人回維持 → keep_order（建議回「好的 謝謝您」，不套出貨時間）
+{ const PV = "DEAR 訂單是無法更改內容的 僅能整筆訂單取消\n目前活動已結束 重新下單亦無法提供優惠價格\n再請您告知是否維持原訂單 或是需要取消 謝謝您><";
+  const k = (t, prev) => CT({ parts: tp(t), prev: prev === undefined ? PV : prev }).cat;
+  for (const t of ["那就原定單出貨吧⋯⋯辛苦您了，感謝您", "維持原訂單 謝謝", "好 那就維持原訂單出貨", "不用取消了 照原訂單寄出", "那直接出貨就好"]) assert.strictEqual(k(t), "keep_order", t);
+  for (const t of ["那就取消吧", "幫我取消訂單 謝謝", "那什麼時候出貨？", "維持原訂單的話什麼時候會到呢"]) assert.notStrictEqual(k(t), "keep_order", t);
+  assert.notStrictEqual(k("那就原定單出貨吧", "DEAR 目前現貨3-5工作天出貨完畢呦"), "keep_order"); assert.notStrictEqual(k("那就原定單出貨吧", "DEAR 目前現貨3-5工作天出貨完畢呦"), "ship_time");
+  const cfgK = { live: true, auto: {}, templates: { keep_order: "好的 謝謝您" }, openers: ["DEAR"], closers: ["謝謝您"] };
+  const pk = C2.plan("keep_order", cfgK, {}, "x"); assert.strictEqual(pk.mode, "reply"); assert.strictEqual(pk.text, "好的 謝謝您"); assert.strictEqual(pk.auto, false);
+  assert.strictEqual(C2.plan("keep_order", { templates: {} }, {}, "x").mode, "human"); }
 console.log("ok", cases.length + 58, "checks");

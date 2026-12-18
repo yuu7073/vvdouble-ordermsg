@@ -6,6 +6,7 @@
 const CATS = {
   closing:       { label: "收尾", mode: "skip" },
   thanks:        { label: "道謝", mode: "reply", tpl: "thanks" },
+  keep_order:    { label: "維持原訂單", mode: "reply", tpl: "keep_order" },
   image:         { label: "圖片", mode: "human" },
   refund_info:   { label: "退款資料", mode: "reply", tpl: "refund_ack" },
   return_form:   { label: "退貨申請", mode: "reply", tpl: "return_guide" },
@@ -71,16 +72,17 @@ const TEMPLATES = {
   pickup_remind: "取件提醒：超商到店後還沒取　可用 {到店日} [已付款] [貨到付款]",
   overdue_notice: "逾期未取：包裹已退回",
   thanks:       "客人道謝（同一張訂單只回一次）",
+  keep_order:   "客服問要維持原訂單還是取消，客人回覆維持原訂單出貨",
 };
 
 // 範本短名（回覆區的快速切換用）
-const TPL_SHORT = { return_no: "不提供退貨", thanks: "不會", bank_recheck: "請確認匯款資料", pickup_remind: "取件提醒", overdue_notice: "逾期未取退回", return_sent: "已寄回收到", refund_method: "退款方式已登記", bank_ask: "請提供匯款帳戶", cancel_done: "訂單已取消", refund_ack: "已收到匯款資料", defect: "瑕疵請提供照片", cancel_ok: "已幫您取消", cancel_no: "已出貨無法取消", return_form: "退貨申請表", return_guide: "寄回說明", modify: "無法修改訂單", ship_time: "現貨出貨", ship_preorder: "預購出貨", refund_wait: "退款處理中", refund_done: "已退款", refund_card: "退刷通知", refund_credit: "購物金通知", refund_bank: "匯款通知" };
+const TPL_SHORT = { return_no: "不提供退貨", thanks: "不會", keep_order: "好的謝謝", bank_recheck: "請確認匯款資料", pickup_remind: "取件提醒", overdue_notice: "逾期未取退回", return_sent: "已寄回收到", refund_method: "退款方式已登記", bank_ask: "請提供匯款帳戶", cancel_done: "訂單已取消", refund_ack: "已收到匯款資料", defect: "瑕疵請提供照片", cancel_ok: "已幫您取消", cancel_no: "已出貨無法取消", return_form: "退貨申請表", return_guide: "寄回說明", modify: "無法修改訂單", ship_time: "現貨出貨", ship_preorder: "預購出貨", refund_wait: "退款處理中", refund_done: "已退款", refund_card: "退刷通知", refund_credit: "購物金通知", refund_bank: "匯款通知" };
 
 // 分類群組（畫面左側用）
 const GROUPS = [
   { key: "ship", label: "出貨", cats: ["ship_time", "ship_preorder", "ship_other"] },
   { key: "return", label: "退貨退款", cats: ["return_ask", "return_no", "return_form", "return_sent", "return_progress", "return_other", "refund_method", "bank_ask", "refund_info", "bank_check", "refund_status", "refund_wait", "refund_done"] },
-  { key: "order", label: "訂單異動", cats: ["cancel", "cancel_part", "cancel_ok", "cancel_no", "cancel_done", "modify", "address", "deadline", "price", "invoice"] },
+  { key: "order", label: "訂單異動", cats: ["cancel", "cancel_part", "cancel_ok", "cancel_no", "cancel_done", "keep_order", "modify", "address", "deadline", "price", "invoice"] },
   { key: "product", label: "商品", cats: ["product", "size_q", "defect", "exchange"] },
   { key: "misc", label: "其他", cats: ["multi", "answer", "after_notice", "urge", "member", "english", "image", "other", "thanks", "closing"] },
 ];
@@ -156,7 +158,10 @@ function classify(msg) {
   if (/出貨|寄出|到貨|配送|什麼時候.*(?:到|寄|收)|何時.*(?:到|寄|收)|幾天.*(?:到|寄|收)|多久.*(?:到|寄|收)/.test(t)) {
     // 單純問時間才套範本；提到訂單狀態、落差的要人看
     const simple = t.length <= 45 && !/顯示|已完成|狀態|但是|但在|可是|卻|還沒收到|沒收到|已經.*天|超過/.test(t);
-    return { cat: simple ? "ship_time" : "ship_other" };
+    // 要真的在問時間才套範本：「那就原訂單出貨吧」「麻煩盡快出貨」這種是答覆或交代，交給客服
+    const asking = hasQuestion(t) || /請問|想問|詢問|想知道|甚麼時候|啥時|幾時|哪時|幾號|哪天|時間|日期|預計|大概|會出貨|會寄|會到/.test(t);
+    const deciding = /(?:原訂單|原定單|原本|照原|維持|照舊|不取消|不用取消|不改|不用改).{0,10}(?:出貨|寄出)|(?:出貨|寄出)(?:吧|就好|即可|就可以)/.test(t);
+    return { cat: simple && asking && !deciding ? "ship_time" : "ship_other" };
   }
 
   // 9) 商品、庫存
@@ -239,6 +244,11 @@ function withContext(base, text, prev, hasImage) {
   const t = norm(text), q = hasQuestion(t);
   const SENT = /已.{0,6}寄回|已寄出|寄件了|寄出了|已經寄|寄回了|寄回囉|寄出去了|已前往.{0,6}(?:退件|寄件|寄回)|已完成寄件|已寄.{0,3}交貨便|寄件(?:收據|單據|編號|代碼|明細)|繳款證明|交貨便(?:代碼|單號)/;
   const prevAsks = /[?？]|嗎|呢/.test(String(prev).slice(-40));
+  // 客服問「維持原訂單還是取消」，客人回維持原訂單（常會帶到「出貨」，不是在問出貨時間）
+  const prevKeep = /維持原(?:訂|定)單|是否維持|或是需要取消|僅能整筆.{0,6}取消/.test(String(prev).slice(-120));
+  const keepSay = /原(?:訂|定)單|原本的?訂單|維持|照原|照舊|不取消|不用取消|不改了|不用改|直接出貨|(?:出貨|寄出)(?:吧|就好|即可|就可以)/.test(t);
+  const cancelSay = /取消/.test(t.replace(/不用?取消|不要取消|先不取消/g, ""));
+  if (prevKeep && keepSay && !cancelSay && !q && t.length <= 45) return { cat: "keep_order" };
   // 客服上一句是在問客人問題，客人回「好」「可以」不是客套，是要接著處理的答覆
   if ((c === "closing" || c === "thanks") && prevAsks) return { cat: "answer" };
   // 客人說「已寄出」會先被當成問出貨，其實是退貨寄回
@@ -259,7 +269,7 @@ function withContext(base, text, prev, hasImage) {
   return base;
 }
 
-const FAMILY = { ship_time: "ship", ship_other: "ship", return_ask: "return", return_no: "return", return_form: "return", return_sent: "return", return_other: "return", return_progress: "return",
+const FAMILY = { keep_order: "modify", ship_time: "ship", ship_other: "ship", return_ask: "return", return_no: "return", return_form: "return", return_sent: "return", return_other: "return", return_progress: "return",
   refund_info: "return", refund_method: "return", refund_status: "refund", cancel: "cancel", modify: "modify", product: "product", defect: "defect", other: "other" };
 
 // 一次客人發話（可能連續留了好幾則）→ 類別
@@ -324,7 +334,7 @@ function fill(text, vars) {
 
 // 開頭、結尾輪替：同一個範本每次稍微不一樣。同一則訊息（seed 相同）結果固定，畫面看到的就是會送出的
 const INFO_TPL = ["return_guide", "refund_ack", "refund_method", "return_sent"]; // 客人剛提供資料的回覆，才會用「感謝您的回覆」這類結尾
-const NO_VARY = ["thanks"];
+const NO_VARY = ["thanks", "keep_order"];
 const NO_CLOSER = ["defect", "cancel_no"]; // 道歉、無法取消這種，結尾不加「謝謝您」
 const listOf = (v) => (Array.isArray(v) ? v : String(v || "").split("\n")).map((x) => norm(x)).filter(Boolean).slice(0, 8);
 function hash(s) { let h = 2166136261; for (const ch of String(s)) { h ^= ch.codePointAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
