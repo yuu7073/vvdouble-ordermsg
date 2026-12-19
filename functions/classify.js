@@ -89,6 +89,30 @@ const GROUPS = [
 ];
 const METHOD_TPL = { "退刷": "refund_card", "購物金": "refund_credit", "匯款": "refund_bank" };
 
+// 回覆規則圖（設定頁）：分類的左右位置、順序，以及每一類「看什麼」的說明
+const MAP = [
+  { key: "return", label: "退貨退款", side: "R", cats: ["return_ask", "return_no", "return_form", "return_sent", "sent_bank", "refund_method", "bank_ask", "refund_info", "bank_check", "refund_wait", "refund_done", "refund_status", "return_progress", "return_other"] },
+  { key: "order", label: "訂單異動", side: "R", cats: ["cancel_ok", "cancel_no", "cancel_done", "keep_order", "modify", "cancel", "cancel_part", "address", "deadline", "price", "invoice"] },
+  { key: "ship", label: "出貨", side: "L", cats: ["ship_time", "ship_preorder", "ship_other"] },
+  { key: "product", label: "商品", side: "L", cats: ["defect", "product", "size_q", "exchange"] },
+  { key: "misc", label: "其他", side: "L", cats: ["thanks", "closing", "multi", "answer", "after_notice", "urge", "member", "english", "image", "other"] },
+  { key: "notice", label: "工具主動發", side: "L", fixed: true, cats: ["pickup_remind", "overdue_notice", "refund_notice"] },
+];
+const DESC = {
+  return_ask: "客人問怎麼退、說想退貨", return_no: "訂單全是特價品或貼身衣物，第一次問退貨", return_form: "客人給了退貨資料，登記報表；沒寫退款方式先提醒",
+  return_sent: "客人說寄出了或傳收據", sent_bank: "已寄出又給退款資料，登記報表", refund_method: "客人選購物金或退刷，登記報表", bank_ask: "客人選匯款但沒給帳戶",
+  refund_info: "客人給匯款帳戶，檢查後登記報表", bank_check: "銀行和代碼對不上、帳號位數不對，不登記", refund_wait: "問退款進度，報表上還沒退款", refund_done: "問退款進度，報表上已退款",
+  refund_status: "問退款進度，報表查不到這張訂單", return_progress: "問退貨包裹收到了沒", return_other: "其他退貨之後的事",
+  cancel_ok: "要取消，訂單未付款、還在備貨", cancel_no: "要取消，訂單已進出貨流程", cancel_done: "要取消，訂單本來就已取消", keep_order: "客服問過，客人說照原訂單出貨",
+  modify: "要併單、改品項、尺寸或取貨方式", cancel: "要取消，訂單狀態不屬於上面三種", cancel_part: "只想取消部分商品", address: "要改收件人、地址、電話或取貨門市",
+  deadline: "指定哪天前要收到、要加急", price: "金額、折扣、購物金", invoice: "發票、統編",
+  ship_time: "問出貨時間，訂單都是現貨", ship_preorder: "問出貨時間，訂單有預購品", ship_other: "顯示已出貨沒收到、物流異常",
+  defect: "收到瑕疵、破損、寄錯、少寄", product: "問有沒有貨、會不會補貨", size_q: "問尺寸、材質、版型", exchange: "想換貨、選錯尺寸",
+  thanks: "只是道謝，同一張訂單只回一次", closing: "「好」「收到」這類收尾", multi: "一次講了兩件以上的事", answer: "在回答客服上一句的提問", after_notice: "收到通知後的回覆",
+  urge: "催促、追問怎麼還沒回", member: "會員帳號、登入問題", english: "英文訊息", image: "只傳了圖片", other: "以上都不是",
+  pickup_remind: "超商到店後還沒取", overdue_notice: "包裹逾期未取被退回", refund_notice: "助理在報表勾了已退款",
+};
+
 function norm(s) {
   return String(s || "").replace(/\r/g, "").trim();
 }
@@ -306,6 +330,21 @@ function classifyTurn(turn) {
 // 主動通知：從訂單搜尋結果挑出要提醒取件、要通知逾期退回的訂單
 //   只看超商取貨（delivery_type = pickup）；門市自取、宅配不算
 const NOTICE_LABEL = { pickup_remind: "取件提醒", overdue_notice: "逾期未取退回", refund_notice: "退款完成通知" };
+// 客服自訂的情境（回覆規則圖新增的）：key 是 c_ 開頭，內容存在設定裡，不寫在程式
+const scnOf = (cfg) => (cfg && cfg.scn) || {};
+//   own：範本內容存在規則圖的資料裡（不在範本清單），一律給客服確認、不自動送
+function catOf(cat, cfg) {
+  if (CATS[cat]) { // 原本轉客服的類別，客服可以在規則圖上補一則固定回覆
+    const t = CATS[cat].mode === "human" && cat !== "other" ? norm((scnOf(cfg).tpl || {})[cat]) : "";
+    return t ? Object.assign({}, CATS[cat], { mode: "reply", tpl: cat, own: true, text: t }) : CATS[cat];
+  }
+  const cu = (scnOf(cfg).custom || {})[cat];
+  return cu ? { label: cu.name, mode: norm(cu.tpl) ? "reply" : "human", tpl: cat, custom: true, own: true, text: cu.tpl || "" } : null;
+}
+function labelOf(cat, cfg) { const c = catOf(cat, cfg); return (scnOf(cfg).names || {})[cat] || NOTICE_LABEL[cat] || (c ? c.label : cat); }
+const isOff = (cat, cfg) => !!(scnOf(cfg).off || {})[cat];
+// 這一類用到哪幾個範本
+function catTpls(cat) { return cat === "refund_notice" ? ["refund_bank", "refund_card", "refund_credit"] : NOTICE_LABEL[cat] ? [cat] : CATS[cat] && CATS[cat].tpl ? [CATS[cat].tpl] : []; }
 function mdTaipei(iso) { const t = Date.parse(iso || ""); if (!t) return ""; const d = new Date(t + 8 * 3600000); return (d.getUTCMonth() + 1) + "/" + d.getUTCDate(); }
 function noticeOf(order, kind) {
   const o = order || {}, d = o.order_delivery || {};
@@ -490,21 +529,21 @@ const k2why = (gv, text) => (text.indexOf("{出貨天數}") >= 0 && !gv["出貨�
 // 依設定決定這一則要怎麼處理
 //   cfg = { live, auto:{cat:bool}, templates:{key:text} }
 function plan(cat, cfg, vars, seed) {
-  const c = CATS[cat] || CATS.other;
-  const out = { cat, label: c.label, mode: c.mode, tpl: c.tpl || "", op: c.op || "", text: "", auto: false, why: "" };
+  const c = catOf(cat, cfg) || CATS.other;
+  const out = { cat, label: catOf(cat, cfg) ? labelOf(cat, cfg) : c.label, mode: c.mode, tpl: c.tpl || "", op: c.op || "", text: "", auto: false, why: "" };
   if (c.mode !== "reply") return out;
-  const text = norm(((cfg || {}).templates || {})[c.tpl]);
+  const text = norm(c.own ? c.text : ((cfg || {}).templates || {})[c.tpl]);
   if (!text) { out.mode = "human"; out.why = "範本未設定"; return out; }
   const gv = Object.assign({ "出貨天數": (cfg || {}).shipDays || "" }, vars || {});
   out.text = fill(text, gv);
   if (Object.keys(gv).some((k) => text.indexOf("{" + k + "}") >= 0 && !gv[k])) { out.mode = "human"; out.why = k2why(gv, text); out.text = ""; return out; }
   if (/\{[^{}]+\}/.test(out.text)) { out.mode = "human"; out.why = "範本有沒填到的欄位"; out.text = ""; return out; }
   out.text = vary(out.text, cfg, c.tpl, seed);
-  out.auto = !!((cfg || {}).live && ((cfg || {}).auto || {})[cat]);
+  out.auto = !c.own && !!((cfg || {}).live && ((cfg || {}).auto || {})[cat]); // 客服自己加的範本不自動送，一律給客服確認
   return out;
 }
 
 // 客服可以手動改成的類別（工具自己會再細分現貨／預購、可取消／已出貨…）
 const BASE_CATS = ["ship_time", "ship_other", "return_ask", "return_form", "return_sent", "refund_method", "return_other", "refund_status", "refund_info", "cancel", "cancel_part", "modify", "address", "deadline", "price", "invoice", "product", "size_q", "defect", "exchange", "answer", "after_notice", "urge", "member", "english", "image", "other", "thanks", "closing"];
 
-module.exports = { CATS, TEMPLATES, TPL_SHORT, GROUPS, METHOD_TPL, BASE_CATS, NOTICE_LABEL, isUrgent, noticeOf, noticeText, mdTaipei, classify, classifyTurn, withContext, pickRefundMethod, plan, resolveShip, resolveCancel, parseReturn, sheetRow, refundLookup, nonReturnable, pendingNotices, noticePlan, fill, vary, listOf, bankCheck, half, hasTagLine, LINE_TAGS, maskDigits, norm };
+module.exports = { CATS, TEMPLATES, TPL_SHORT, GROUPS, MAP, DESC, catOf, labelOf, isOff, catTpls, METHOD_TPL, BASE_CATS, NOTICE_LABEL, isUrgent, noticeOf, noticeText, mdTaipei, classify, classifyTurn, withContext, pickRefundMethod, plan, resolveShip, resolveCancel, parseReturn, sheetRow, refundLookup, nonReturnable, pendingNotices, noticePlan, fill, vary, listOf, bankCheck, half, hasTagLine, LINE_TAGS, maskDigits, norm };

@@ -258,4 +258,37 @@ for (const t of ["請問什麼時候出貨", "甚麼時候出貨", "想問出貨
   const cfgK = { live: true, auto: {}, templates: { keep_order: "好的 謝謝您" }, openers: ["DEAR"], closers: ["謝謝您"] };
   const pk = C2.plan("keep_order", cfgK, {}, "x"); assert.strictEqual(pk.mode, "reply"); assert.strictEqual(pk.text, "好的 謝謝您"); assert.strictEqual(pk.auto, false);
   assert.strictEqual(C2.plan("keep_order", { templates: {} }, {}, "x").mode, "human"); }
-console.log("ok", cases.length + 58, "checks");
+
+// ---- 回覆規則圖：分類表、自訂情境、刪除 ----
+{
+  const C = require("./classify"), AIx = require("./ai");
+  const eq = (got, want, msg) => assert.deepStrictEqual(got, want, msg);
+  const inMap = [].concat(...C.MAP.map((g) => g.cats));
+  eq(Object.keys(C.CATS).filter((k) => inMap.indexOf(k) < 0).length, 0, "每個類別都在規則圖上");
+  eq(inMap.filter((k, i) => inMap.indexOf(k) !== i).length, 0, "規則圖上沒有重複的類別");
+  eq(inMap.filter((k) => !C.DESC[k]).length, 0, "每個類別都有說明");
+  eq(inMap.filter((k) => !C.CATS[k] && !C.NOTICE_LABEL[k]).length, 0, "規則圖上沒有不存在的類別");
+  eq(C.catTpls("refund_notice").join(), "refund_bank,refund_card,refund_credit", "退款通知用三個範本");
+  eq(C.catTpls("return_ask").join(), "return_form", "詢問退貨用退貨申請表");
+  eq(C.catTpls("pickup_remind").join(), "pickup_remind", "取件提醒的範本");
+  eq(C.catTpls("other").length, 0, "轉人工的類別沒有範本");
+  const cfgS = { live: true, auto: { ship_time: true, c_0000abcd: true }, templates: { ship_time: "DEAR 現貨{出貨天數}" }, shipDays: "3-5",
+    scn: { custom: { c_0000abcd: { name: "禮物包裝", group: "order", trig: "想要禮物包裝", tpl: "DEAR 您好\n沒有禮物包裝 {出貨天數}" }, c_0000ffff: { name: "問門市", group: "product", trig: "問門市", tpl: "" } }, off: { ship_other: { at: 1 } }, names: { ship_time: "現貨出貨時間" } } };
+  let p9 = C.plan("c_0000abcd", cfgS, null, "s");
+  eq(p9.mode, "reply", "自訂情境有範本就帶入"); eq(p9.label, "禮物包裝", "自訂情境的名稱"); eq(p9.tpl, "c_0000abcd", "自訂情境的範本代號"); eq(p9.auto, false, "自訂情境不自動送");
+  eq(/沒有禮物包裝 3-5/.test(p9.text), true, "自訂範本可以帶出貨天數");
+  p9 = C.plan("c_0000ffff", cfgS, null, "s"); eq(p9.mode, "human", "自訂情境沒範本就轉客服"); eq(p9.text, "", "沒範本就沒有回覆內容");
+  p9 = C.plan("ship_time", cfgS, null, "s"); eq(p9.label, "現貨出貨時間", "內建類別套用改過的名稱"); eq(p9.auto, true, "內建類別照原本的自動設定");
+  p9 = C.plan("c_nothere", cfgS, null, "s"); eq(p9.mode, "human", "不存在的自訂情境當成其他"); eq(p9.label, "其他", "不存在的類別顯示其他");
+  eq(C.plan("ship_time", { templates: { ship_time: "A" }, live: true, auto: { ship_time: true } }, null, "s").label, "出貨時間・現貨", "沒有規則圖資料時照舊");
+  eq(C.isOff("ship_other", cfgS), true, "刪除的類別"); eq(C.isOff("ship_time", cfgS), false, "沒刪除的類別"); eq(C.isOff("ship_time", {}), false, "沒有資料時都沒刪除");
+  eq(C.labelOf("pickup_remind", cfgS), "取件提醒", "通知的名稱"); eq(C.labelOf("c_0000abcd", cfgS), "禮物包裝", "自訂的名稱"); eq(C.labelOf("nope", cfgS), "nope", "不認得就原樣");
+  eq(AIx.extraOf([["c_0000abcd", "A\nB"], ["ship_time", "x"], ["c_zz", "y"], null]).length, 1, "只收自訂情境的代號");
+  eq(AIx.extraOf([["c_0000abcd", "A\nB"]])[0][1], "A B", "說明壓成一行");
+  eq(AIx.buildSystem([["c_0000abcd", "禮物包裝"]]).indexOf("- c_0000abcd：禮物包裝") > 0, true, "自訂類別寫進說明");
+  eq(AIx.buildSystem([]), AIx.SYSTEM, "沒有自訂類別時說明不變");
+  eq(AIx.parseReply('{"cat":"c_0000abcd","lines":{"1":"other"},"method":""}', 1, ["c_0000abcd"]).cat, "c_0000abcd", "AI 可以回自訂類別");
+  let threw = false; try { AIx.parseReply('{"cat":"c_0000abcd","lines":{},"method":""}', 0); } catch (e) { threw = true; }
+  eq(threw, true, "沒給的自訂類別不接受");
+}
+console.log("ok", cases.length + 58 + 32, "checks");

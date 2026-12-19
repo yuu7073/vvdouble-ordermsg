@@ -6,6 +6,7 @@ const { onRequest } = require("firebase-functions/v2/https");
 const { onSchedule } = require("firebase-functions/v2/scheduler");
 const { defineSecret } = require("firebase-functions/params");
 const admin = require("firebase-admin");
+const crypto = require("crypto");
 const C = require("./classify");
 const AI = require("./ai");
 const { CATS, TEMPLATES, GROUPS, classify, plan, resolveShip, maskDigits, norm } = C;
@@ -14,7 +15,7 @@ const SHOPLINE_TOKEN = defineSecret("SHOPLINE_TOKEN"); // 與官網批次中心�
 const ANTHROPIC_KEY = defineSecret("ANTHROPIC_KEY"); // 與官網批次中心共用；AI 判讀用
 admin.initializeApp();
 
-const VERSION = "2026-12-20a";
+const VERSION = "2026-12-20b";
 const RULES_V = 16; // 判斷規則改版時加一：還沒處理的訊息會用新規則重新判一次
 const SL = "https://open.shopline.io/v1";
 const TOOL = "ordermsg";
@@ -25,11 +26,11 @@ const MAX_AI_TRY = 3; // AI 沒回應時，隔一輪再問，最多問幾次
 // ---------- AI 判讀（只比對，不影響回覆）----------
 const aiKey = () => { try { return ANTHROPIC_KEY.value() || ""; } catch (e) { return ""; } };
 // 請 AI 判讀一次客人發話。任何錯誤都只回 { err }，不往外丟
-async function aiJudge(tr, text) {
+async function aiJudge(tr, text, cfg) {
   const key = aiKey();
   if (!key) return { err: "沒有設定 AI 金鑰" };
   try {
-    const a = await AI.judge(key, { text, prev: (tr && tr.prev) || "", hasImage: !!(tr && tr.hasImage), history: (tr && tr.history) || [] });
+    const a = await AI.judge(key, { text, prev: (tr && tr.prev) || "", hasImage: !!(tr && tr.hasImage), history: (tr && tr.history) || [], extra: customForAI(cfg) });
     return { cat: a.cat, lines: a.lines || [], method: a.method || "", usage: a.usage };
   } catch (e) { return { err: String(e.message || e).slice(0, 200) }; }
 }
@@ -54,15 +55,21 @@ function formMethod(text, labels) {
 // 規則認不出來（或只當成客套）的類別：AI 判得出來時，改用 AI 的類別帶建議給客服
 const VAGUE = ["other", "answer", "return_other", "ship_other", "after_notice", "closing", "thanks"];
 const AI_NO_ADOPT = ["other", "answer", "multi", "closing"];
+// 照 AI 的類別帶入時給客服看的說明
+function useNote(ruleCat, aiCat, cfg) {
+  const lb = C.labelOf(aiCat, cfg);
+  return VAGUE.indexOf(ruleCat) >= 0 ? "規則認不出來，照 AI 判的「" + lb + "」帶入，請確認" : "規則判「" + C.labelOf(ruleCat, cfg) + "」，但符合自訂情境，照 AI 判的「" + lb + "」帶入，請確認";
+}
 // 規則和 AI 的判斷合起來：回傳實際要用的類別、要不要擋自動回覆、給客服看的說明
-function gateOf(base, ai) {
+function gateOf(base, ai, cfg) {
   if (!ai) return { eff: base, hold: false, note: "" };
   if (ai.err) return { eff: base, hold: true, note: "AI 還沒判讀，先不自動回" };
   const same = AI.agree(base.cat, ai.cat);
   if (same) return { eff: base, hold: false, note: "", same: true };
-  const aiLabel = (CATS[ai.cat] || {}).label || ai.cat;
-  if (VAGUE.indexOf(base.cat) >= 0 && AI_NO_ADOPT.indexOf(ai.cat) < 0 && CATS[ai.cat])
-    return { eff: Object.assign({}, base, { cat: ai.cat }), hold: true, use: true, same: false, note: "規則認不出來，照 AI 判的「" + aiLabel + "」帶入，請確認" };
+  const aiLabel = C.labelOf(ai.cat, cfg), aiCat = C.catOf(ai.cat, cfg);
+  // 客服自訂的情境只有 AI 認得：AI 判到就帶入它的範本給客服確認（自訂情境一律不自動送、不自動登記）
+  if ((aiCat && aiCat.custom) || (VAGUE.indexOf(base.cat) >= 0 && AI_NO_ADOPT.indexOf(ai.cat) < 0 && aiCat))
+    return { eff: Object.assign({}, base, { cat: ai.cat }), hold: true, use: true, same: false, note: useNote(base.cat, ai.cat, cfg) };
   return { eff: base, hold: true, same: false, note: "AI 判成「" + aiLabel + "」，和規則不一樣，請確認" };
 }
 // 一串訊息（由新到舊）裡最近一次客人發話：連續的客人訊息、客服在那之前說的上一句、客服後來怎麼回
@@ -106,25 +113,52 @@ async function toolUser(req) {
 
 // ---------- 設定 ----------
 const AUTO_KEYS = () => Object.keys(CATS).filter((k) => CATS[k].mode === "reply").concat(["refund_notice", "pickup_remind", "overdue_notice"]);
+// 回覆規則圖的資料另外放一個節點：自訂情境、刪除（可還原）、改過的名稱、客服確認。存設定時不會動到這裡
+//   v：任何變動加一（還沒處理的訊息會重新判一次）；av：會影響 AI 判讀的變動才加一（自訂情境的名稱、說明、增減）
+const SCN_GROUPS = ["ship", "return", "order", "product", "misc"];
+const isCustomKey = (k) => /^c_[a-f0-9]{8}$/.test(String(k || ""));
+async function loadScn() {
+  const s = await db().ref("/ordermsg/scn").get();
+  const v = (s.exists() && s.val()) || {};
+  return { custom: v.custom || {}, off: v.off || {}, names: v.names || {}, tpl: v.tpl || {}, review: v.review || {}, v: v.v || 0, av: v.av || 0 };
+}
+// 交給 AI 的自訂類別：只給還在用的，說明是「名稱＋客人會說什麼」
+function customForAI(cfg) {
+  const scn = (cfg && cfg.scn) || {}, cu = scn.custom || {};
+  return Object.keys(cu).filter((id) => isCustomKey(id) && cu[id] && !(scn.off || {})[id]).map((id) => [id, cu[id].name + "。客人會說：" + cu[id].trig]);
+}
 async function loadConfig() {
-  const s = await db().ref("/ordermsg/config").get();
+  const [s, scn] = await Promise.all([db().ref("/ordermsg/config").get(), loadScn()]);
   const c = s.exists() ? s.val() : {};
   return { live: c.live === true, record: c.record === true, sheetId: c.sheetId || "", auto: c.auto || {}, templates: c.templates || {}, remindDay: remindDayOf(c.remindDay),
-    shipDays: shipDaysOf(c.shipDays), openers: C.listOf(c.openers), closers: C.listOf(c.closers), ai: c.ai !== false };
+    shipDays: shipDaysOf(c.shipDays), openers: C.listOf(c.openers), closers: C.listOf(c.closers), ai: c.ai !== false, scn };
+}
+// 給畫面用的設定：類別名稱套上改過的名字，自訂情境併進類別、群組、可改分類的清單
+function configView(cfg) {
+  const scn = cfg.scn, cats = {}, short = Object.assign({}, C.TPL_SHORT), noticeLabels = {};
+  Object.keys(CATS).forEach((k) => { const c = C.catOf(k, cfg); cats[k] = Object.assign({ label: C.labelOf(k, cfg), mode: c.mode }, c.tpl ? { tpl: c.tpl } : {}, c.op ? { op: c.op } : {}, c.own ? { own: true } : {}); if (c.own) short[k] = C.labelOf(k, cfg); });
+  Object.keys(scn.custom).forEach((id) => { const c = C.catOf(id, cfg); cats[id] = { label: c.label, mode: c.mode, tpl: c.mode === "reply" ? id : "", custom: true }; short[id] = c.label; });
+  Object.keys(C.NOTICE_LABEL).forEach((k) => { noticeLabels[k] = scn.names[k] || C.NOTICE_LABEL[k]; });
+  const active = Object.keys(scn.custom).filter((id) => !scn.off[id]);
+  const pub = Object.assign({}, cfg); delete pub.scn;
+  return { ok: true, config: pub, cats, templates: TEMPLATES, short, groups: GROUPS.map((g) => Object.assign({}, g, { cats: g.cats.concat(active.filter((id) => scn.custom[id].group === g.key)) })), baseCats: C.BASE_CATS.concat(active),
+    noticeLabels, autoKeys: AUTO_KEYS(), lineTags: C.LINE_TAGS, shipDayOptions: SHIP_DAYS, sheetUrl: cfg.sheetId ? `https://docs.google.com/spreadsheets/d/${cfg.sheetId}/edit` : "",
+    map: C.MAP, desc: C.DESC, scn: { custom: scn.custom, off: scn.off, names: scn.names, tpl: scn.tpl, review: scn.review }, scnApi: 2 };
 }
 const SHIP_DAYS = ["3-5", "5-7", "7-10"]; // 現貨出貨天數（工作天），客服可以隨時在工作台切換
 const shipDaysOf = (v) => (SHIP_DAYS.indexOf(String(v)) >= 0 ? String(v) : SHIP_DAYS[0]);
 const phrases = (v) => C.listOf(v).map((x) => x.slice(0, 40));
 const remindDayOf = (v) => { const n = parseInt(v, 10); return n >= 1 && n <= 7 ? n : 5; }; // 到店後第幾天提醒取件
-// 舊版頁面存檔時不會帶出貨天數、開頭結尾：沒帶就沿用原本的，不要被清掉
+// 沒帶的欄位沿用原本的，不要被清掉（自動回覆的類別、範本現在在回覆規則圖上改，設定頁存檔不會帶）
 function cleanConfig(b, before) {
   const out = { live: b.live === true, record: b.record === true, sheetId: "", auto: {}, templates: {}, remindDay: remindDayOf(b.remindDay),
     shipDays: b.shipDays == null ? before.shipDays : shipDaysOf(b.shipDays), openers: b.openers == null ? before.openers : phrases(b.openers), closers: b.closers == null ? before.closers : phrases(b.closers),
     ai: b.ai == null ? before.ai !== false : b.ai !== false }; // AI 把關：預設開；畫面沒有這個開關，舊頁面存檔不會動到它
   const m = String(b.sheetId || "").match(/(?:\/d\/)?([A-Za-z0-9_-]{25,})/);
   if (m) out.sheetId = m[1];
-  AUTO_KEYS().forEach((k) => { out.auto[k] = !!((b.auto || {})[k]); });
-  Object.keys(TEMPLATES).forEach((k) => { out.templates[k] = norm((b.templates || {})[k]).slice(0, 3000); });
+  const au = b.auto == null ? before.auto || {} : b.auto, tp = b.templates == null ? before.templates || {} : b.templates;
+  AUTO_KEYS().forEach((k) => { out.auto[k] = !!au[k]; });
+  Object.keys(TEMPLATES).forEach((k) => { out.templates[k] = norm(tp[k]).slice(0, 3000); });
   return out;
 }
 
@@ -351,6 +385,10 @@ async function decide(base, it, cfg, lazyRows, st, text, opt) {
     if (rc) p.text = p.text + "\n\n" + rc; else { p.auto = false; } // 沒有「請客人再確認」的範本就不自動送，讓客服看
   }
   p.done = done; p.flag = flag;
+  if (p.cat !== "other" && C.isOff(p.cat, cfg)) { // 規則圖上刪掉的情境：歸到「其他」，由客服回覆（不自動回、不登記）
+    const lb = p.label, q = plan("other", cfg, null);
+    Object.assign(p, { cat: q.cat, label: q.label, mode: q.mode, tpl: "", op: "", text: "", auto: false, why: "「" + lb + "」已刪除，由客服回覆" });
+  }
   if (p.mode === "reply" && st && st.lastTpl === p.tpl && Date.now() - (st.lastTplAt || 0) < DUP_WINDOW) {
     p.mode = "human"; p.auto = false; p.text = ""; p.op = ""; p.why = "這張訂單剛回過同一個範本";
   }
@@ -391,7 +429,7 @@ async function noticeCandidates(cfg) {
     searchOrders({ delivery_status: "arrived", arrived_after: new Date(day0).toISOString(), arrived_before: new Date(day0 + DAY - 1000).toISOString() }),
     searchOrders({ delivery_statuses: ["returned", "returning"], returned_after: new Date(now - 6 * DAY).toISOString() }),
   ]);
-  const list = arr.map((o) => C.noticeOf(o, "pickup_remind")).concat(ret.map((o) => C.noticeOf(o, "overdue_notice"))).filter(Boolean);
+  const list = arr.map((o) => C.noticeOf(o, "pickup_remind")).concat(ret.map((o) => C.noticeOf(o, "overdue_notice"))).filter(Boolean).filter((c) => !C.isOff(c.kind, cfg)); // 規則圖上刪掉的通知不列
   const seen = await Promise.all(list.map((c) => db().ref(`/ordermsg/notice/${c.orderId}/${c.kind}`).get()));
   list.forEach((c, i) => { const v = seen[i].exists() ? seen[i].val() : null; c.sentAt = v ? v.at || 0 : 0; c.sentBy = v ? v.by || "" : ""; });
   return list;
@@ -435,23 +473,25 @@ async function pruneLog() {
 }
 
 // 狀態裡留一份 AI 的判讀（同一則之後沿用）；欄位分法只留標記，不含客人內容
-function aiState(ai, g, aiTry, labels) {
+function aiState(ai, g, aiTry, labels, aiV) {
   if (!ai) return {};
   if (ai.err) return { aiErr: ai.err, aiTry: aiTry || 0 };
-  return Object.assign({ ai: ai.cat, aiSame: !!g.same, aiV: AI.AI_V }, g.use ? { aiUse: true } : {}, labels ? { aiLines: labels.lines, aiMethod: labels.method || "" } : {});
+  return Object.assign({ ai: ai.cat, aiSame: !!g.same, aiV }, g.use ? { aiUse: true } : {}, labels ? { aiLines: labels.lines, aiMethod: labels.method || "" } : {});
 }
 // 畫面上給客服看的 AI 說明（從狀態讀回來）
-function aiNoteOf(st) {
+function aiNoteOf(st, cfg) {
   if (!st) return "";
   if (st.aiErr) return "AI 還沒判讀，先不自動回";
   if (!st.ai || st.aiSame !== false) return "";
-  const lb = (CATS[st.ai] || {}).label || st.ai;
-  return st.aiUse ? "規則認不出來，照 AI 判的「" + lb + "」帶入，請確認" : "AI 判成「" + lb + "」，和規則不一樣，請確認";
+  const lb = C.labelOf(st.ai, cfg);
+  return st.aiUse ? useNote(st.ruleCat || "other", st.ai, cfg) : "AI 判成「" + lb + "」，和規則不一樣，請確認";
 }
 
 // ---------- 掃描：判斷新進的客人訊息；開了自動才會送出／登記 ----------
 async function runScan(by) {
   const cfg = await loadConfig();
+  // 規則圖有變動時，還沒處理的訊息也重新判一次；還沒人動過規則圖時版本和以前一樣，上線當下不會整批重判
+  const RV = String(cfg.scn.v ? RULES_V + "." + cfg.scn.v : RULES_V), AIV = String(cfg.scn.av ? AI.AI_V + "." + cfg.scn.av : AI.AI_V);
   const data = await listConversations(1);
   const all = (data.items || []).filter((it) => it.last_message);
   const state = await getStates(all.map((it) => it.id));
@@ -467,7 +507,7 @@ async function runScan(by) {
     const catchUp = same && cfg.record && !!cfg.sheetId && REC_CATS.indexOf(st.cat) >= 0 && (!st.rec || st.rec === "failed") && !st.aiUse;
     // AI 上次沒回應的，隔一輪再問（有次數上限）
     const aiRetry = cfg.ai && same && !!st.aiErr && (st.aiTry || 0) < MAX_AI_TRY;
-    const redo = (same && st.rv !== RULES_V) || catchUp || aiRetry; // 規則改版後重判，不重複記紀錄
+    const redo = (same && String(st.rv) !== RV) || catchUp || aiRetry; // 規則改版後重判，不重複記紀錄
     if (st && st.lastMsgId === lm.id && !redo) continue; // 這一則已經看過
     const ref = db().ref(`/ordermsg/state/${it.id}`);
     const keep = st && st.lastTpl ? { lastTpl: st.lastTpl, lastTplAt: st.lastTplAt || 0 } : {};
@@ -497,11 +537,11 @@ async function runScan(by) {
     // AI 把關：有文字的訊息都請 AI 判一次；只有圖片的照規則。同一則判過就沿用，不重問
     let ai = null, aiTry = 0;
     if (cfg.ai && norm(text)) {
-      if (st && st.ai && st.custMsgId === custId0 && st.aiV === AI.AI_V) ai = { cat: st.ai, lines: st.aiLines || [], method: st.aiMethod || "", kept: true };
-      else if (aiLeft > 0) { aiLeft--; ai = await aiJudge(tr, text); aiTry = ((st && st.custMsgId === custId0 && st.aiTry) || 0) + (ai.err ? 1 : 0); if (ai.err) console.error("ai", ai.err); }
+      if (st && st.ai && st.custMsgId === custId0 && String(st.aiV) === AIV) ai = { cat: st.ai, lines: st.aiLines || [], method: st.aiMethod || "", kept: true };
+      else if (aiLeft > 0) { aiLeft--; ai = await aiJudge(tr, text, cfg); aiTry = ((st && st.custMsgId === custId0 && st.aiTry) || 0) + (ai.err ? 1 : 0); if (ai.err) console.error("ai", ai.err); }
       else { ai = { err: "這一輪判讀的則數用完了" }; aiTry = (st && st.custMsgId === custId0 && st.aiTry) || 0; }
     }
-    const g = gateOf(base, ai);
+    const g = gateOf(base, ai, cfg);
     const labels = ai && !ai.err && (g.eff.cat === "return_form" || g.eff.cat === "refund_info" || g.eff.cat === "sent_bank") && ai.lines.length ? { lines: ai.lines, method: ai.method } : null;
     const p = await decide(g.eff, it, cfg, lazyRows, st, text, { full: true, labels });
     if (g.hold) { p.auto = false; p.why = p.why ? p.why + "；" + g.note : g.note; }
@@ -535,7 +575,7 @@ async function runScan(by) {
       }
     }
     out[act]++;
-    await ref.set(Object.assign({ lastMsgId: lm.id, custMsgId: (tr && tr.lastId) || lm.id, under: !fromCustomer, msgAt: lm.created_at || "", cat: p.cat, baseCat: g.eff.cat, ruleCat: base.cat, bank: !!base.bank, bankWhy: p.bankWhy || "", bankAsk: p.bankAsk || "", noMethod: !!p.noMethod, urgent: !!base.urgent, rv: RULES_V, act, rec: rec || prevRec || "", at: Date.now(), orderNumber: it.order_number || "" }, keep, aiState(ai, g, aiTry, labels)));
+    await ref.set(Object.assign({ lastMsgId: lm.id, custMsgId: (tr && tr.lastId) || lm.id, under: !fromCustomer, msgAt: lm.created_at || "", cat: p.cat, baseCat: g.eff.cat, ruleCat: base.cat, bank: !!base.bank, bankWhy: p.bankWhy || "", bankAsk: p.bankAsk || "", noMethod: !!p.noMethod, urgent: !!base.urgent, rv: RV, act, rec: rec || prevRec || "", at: Date.now(), orderNumber: it.order_number || "" }, keep, aiState(ai, g, aiTry, labels, AIV)));
     if (!redo || act === "sent" || act === "failed" || (rec && rec !== "exists")) await addLog(Object.assign({ src: "scan", convId: it.id, orderNumber: it.order_number || "", cat: p.cat, act, rec, op, tpl: act === "sent" ? p.tpl : "", msgAt: lm.created_at || "", by: by || "排程", status }, ai && !ai.err ? { ai: ai.cat, aiSame: !!g.same, rule: base.cat } : {}, g.use ? { aiUse: 1 } : {}, ai && ai.err ? { aiErr: 1 } : {}));
   }
   // 助理在報表勾了「已退款」→ 通知客人
@@ -543,7 +583,7 @@ async function runScan(by) {
     try {
       const pend = C.pendingNotices(await lazyRows());
       out.pendingNotice = pend.length;
-      if (cfg.live && cfg.auto.refund_notice) {
+      if (cfg.live && cfg.auto.refund_notice && !C.isOff("refund_notice", cfg)) {
         for (const r of pend.slice(0, MAX_AUTO_PER_SCAN)) {
           const np = C.noticePlan(r, cfg);
           if (!np.ok) continue;
@@ -615,7 +655,7 @@ exports.ordermsg = onRequest(
             if (sub[base.cat]) base = { cat: sub[base.cat], bank: base.bank };
             const p = done ? plan(base.cat, cfg, null) : await decide(base, it, cfg, lazyRows, st0, text, { full, bankWhy: st ? st.bankWhy || "" : "", bankAsk: st ? st.bankAsk || "" : "", noMethod: !!(st && st.noMethod) });
             if (under) { p.auto = false; if (!p.why) p.why = "上面有內部備註"; }
-            const an = done || !cfg.ai ? "" : aiNoteOf(st);
+            const an = done || !cfg.ai ? "" : aiNoteOf(st, cfg);
             if (an) { p.auto = false; if ((p.why || "").indexOf(an) < 0) p.why = p.why ? p.why + "；" + an : an; }
             // 急件：內容本身急（瑕疵、催促、指定日期、語氣不滿），或等超過 48 小時還沒處理
             o.urgent = !done && p.mode !== "skip" && (!!base.urgent || !!(st && st.urgent) || Date.now() - (Date.parse(lm.created_at || "") || Date.now()) > 48 * 3600000);
@@ -658,7 +698,7 @@ exports.ordermsg = onRequest(
           if (!text || text.length > 3000) return res.status(400).json({ error: "回覆內容是空的或太長" });
           if (/\{[^{}]+\}/.test(text) || C.hasTagLine(text)) return res.status(400).json({ error: "內容裡還有沒整理的範本欄位（大括號或方括號開頭的行）" });
           const op = body.op === "cancel" ? "cancel" : "";
-          const tpl = TEMPLATES[body.tpl] ? String(body.tpl) : "";
+          const tpl = TEMPLATES[body.tpl] || isCustomKey(body.tpl) || CATS[body.tpl] ? String(body.tpl) : "";
           const meta = { src: "manual", convId: orderId, orderNumber: String(body.orderNumber || ""), cat: String(body.cat || ""), op, tpl, edited: !!body.edited, msgAt: String(body.msgAt || ""), by: user.email };
           if (op) {
             const rc = C.resolveCancel(await getOrder(orderId));
@@ -677,7 +717,10 @@ exports.ordermsg = onRequest(
         case "recat": {
           const id = String(body.id || ""), to = String(body.to || "");
           if (!isId(id) || !body.msgId) return res.status(400).json({ error: "對話編號不對" });
-          if (C.BASE_CATS.indexOf(to) < 0) return res.status(400).json({ error: "沒有這個類別" });
+          if (C.BASE_CATS.indexOf(to) < 0) { // 自訂情境也可以選，但要還在用
+            const scn = isCustomKey(to) ? await loadScn() : null;
+            if (!scn || !scn.custom[to] || scn.off[to]) return res.status(400).json({ error: "沒有這個類別" });
+          }
           const from = String(body.from || "");
           await db().ref(`/ordermsg/state/${id}`).update({ lastMsgId: String(body.msgId), cat: to, manual: true, bankWhy: "", bankAsk: "", act: "recat", at: Date.now(), orderNumber: String(body.orderNumber || "") });
           await addLog({ src: "manual", convId: id, orderNumber: String(body.orderNumber || ""), cat: to, from, act: "recat", by: user.email, status: 0 });
@@ -686,7 +729,7 @@ exports.ordermsg = onRequest(
 
         // 近 7 天統計（只回數字）
         case "stats": {
-          const s = await db().ref("/ordermsg/log").orderByKey().limitToLast(6000).get();
+          const [s, scn] = await Promise.all([db().ref("/ordermsg/log").orderByKey().limitToLast(6000).get(), loadScn()]);
           const since = Date.now() - 7 * 86400000;
           const cats = {}, days = {};
           const slot = (k) => cats[k] || (cats[k] = { n: 0, auto: 0, manual: 0, edited: 0, human: 0, skip: 0, dry: 0, wrong: 0, mins: 0, minsN: 0 });
@@ -703,7 +746,7 @@ exports.ordermsg = onRequest(
               const t0 = Date.parse(r.msgAt || ""); if (t0 && r.at > t0) { c.mins += (r.at - t0) / 60000; c.minsN++; }
             } else if (r.act === "sent") c.auto++;
           });
-          const rows = Object.keys(cats).map((k) => Object.assign({ cat: k, label: C.NOTICE_LABEL[k] || (CATS[k] || {}).label || k }, cats[k], { avgMin: cats[k].minsN ? Math.round(cats[k].mins / cats[k].minsN) : null })).sort((a, b) => b.n - a.n);
+          const rows = Object.keys(cats).map((k) => Object.assign({ cat: k, label: C.labelOf(k, { scn }) }, cats[k], { avgMin: cats[k].minsN ? Math.round(cats[k].mins / cats[k].minsN) : null })).sort((a, b) => b.n - a.n);
           const dlist = []; for (let i = 6; i >= 0; i--) { const k = dayKey(Date.now() - i * 86400000); dlist.push({ d: k, n: days[k] || 0 }); }
           return res.json({ ok: true, rows, days: dlist });
         }
@@ -784,7 +827,7 @@ exports.ordermsg = onRequest(
           const key = aiKey();
           if (!key) return res.json({ ok: true, rule: rule.cat, err: "沒有設定 AI 金鑰" });
           try {
-            const a = await AI.judge(key, { text, prev, history: Array.isArray(body.history) ? body.history.slice(0, 6).map((m) => ({ who: m && m.who === "客服" ? "客服" : "客人", text: norm(m && m.text).slice(0, 400) })) : [] });
+            const a = await AI.judge(key, { text, prev, extra: customForAI({ scn: await loadScn() }), history: Array.isArray(body.history) ? body.history.slice(0, 6).map((m) => ({ who: m && m.who === "客服" ? "客服" : "客人", text: norm(m && m.text).slice(0, 400) })) : [] });
             const pa = AI.parseWithLabels(text, a.lines, a.method), pr = C.parseReturn(text);
             const mk = (x) => x ? { items: maskDigits(x.items), reason: x.reason, method: x.method, bank: maskDigits(x.bank), bankOk: x.bank ? C.bankCheck(x.bank).ok : null } : null;
             return res.json({ ok: true, model: AI.MODEL, rule: rule.cat, ai: a.cat, same: AI.agree(rule.cat, a.cat), lines: a.lines, n: a.n, raw: a.raw, sent: AI.buildUser(text, prev).content, parseRule: mk(pr), parseAI: mk(pa), usage: a.usage });
@@ -824,8 +867,79 @@ exports.ordermsg = onRequest(
         }
 
         case "config": {
-          const cfg = await loadConfig();
-          return res.json({ ok: true, config: cfg, cats: CATS, templates: TEMPLATES, short: C.TPL_SHORT, groups: GROUPS, baseCats: C.BASE_CATS, noticeLabels: C.NOTICE_LABEL, autoKeys: AUTO_KEYS(), lineTags: C.LINE_TAGS, shipDayOptions: SHIP_DAYS, sheetUrl: cfg.sheetId ? `https://docs.google.com/spreadsheets/d/${cfg.sheetId}/edit` : "" });
+          return res.json(configView(await loadConfig()));
+        }
+
+        // 回覆規則圖：新增或修改情境。自訂情境（key 空白＝新增）存名稱、分類、觸發條件、範本；內建的只能改名稱和範本
+        case "scnSave": {
+          const cfg = await loadConfig(); const scn = cfg.scn; const key = String(body.key || "");
+          const bad = (t) => res.status(400).json({ error: t });
+          const name = norm(body.name).replace(/\s+/g, " ").slice(0, 30);
+          if (!name) return bad("情境名稱要填");
+          const others = Object.keys(CATS).concat(Object.keys(C.NOTICE_LABEL), Object.keys(scn.custom)).filter((k) => k !== key && !scn.off[k]);
+          if (others.some((k) => C.labelOf(k, cfg) === name)) return bad("已經有同名的情境");
+          let id = key;
+          // 客服自己寫的範本（自訂情境、或補在原本轉客服的類別上）：只能帶出貨天數，不能用條件行
+          const ownTpl = (v) => { const t = norm(v).slice(0, 3000); const field = (t.match(/\{[^{}]+\}/g) || []).find((x) => x !== "{出貨天數}");
+            if (field) return { err: "這裡的範本只能帶 {出貨天數}，請拿掉 " + field }; if (C.hasTagLine(t)) return { err: "這裡的範本不能用方括號開頭的條件行" }; return { t }; };
+          if (!key || isCustomKey(key)) {
+            const prev = key ? scn.custom[key] : null;
+            if (key && !prev) return bad("找不到這個情境");
+            const trig = norm(body.trig).replace(/\s+/g, " ").slice(0, 200);
+            if (!trig) return bad("觸發條件要填");
+            const ot = ownTpl(body.tpl); if (ot.err) return bad(ot.err);
+            const tpl = ot.t;
+            const group = prev ? prev.group : String(body.group || "");
+            if (SCN_GROUPS.indexOf(group) < 0) return bad("分類不對");
+            if (!key) {
+              if (Object.keys(scn.custom).length >= 80) return bad("自訂情境太多了，請先整理");
+              do { id = "c_" + crypto.randomBytes(4).toString("hex"); } while (scn.custom[id]);
+            }
+            const aiChange = !prev || prev.name !== name || prev.trig !== trig;
+            await db().ref("/ordermsg/scn/custom/" + id).set({ name, group, trig, tpl, by: user.email, at: Date.now(), createdBy: (prev && prev.createdBy) || user.email, createdAt: (prev && (prev.createdAt || prev.at)) || Date.now() });
+            await db().ref("/ordermsg/scn").update({ v: scn.v + 1, av: scn.av + (aiChange ? 1 : 0) });
+          } else {
+            if (!CATS[key] && !C.NOTICE_LABEL[key]) return bad("沒有這個情境");
+            const def = C.NOTICE_LABEL[key] || CATS[key].label;
+            const allow = C.catTpls(key), tp = (body.tpls && typeof body.tpls === "object") ? body.tpls : {};
+            let ot = null; // 原本轉客服的類別：可以補一則固定回覆（留空＝拿掉，照舊轉客服）
+            if (body.tpl != null && CATS[key] && CATS[key].mode === "human" && key !== "other") { ot = ownTpl(body.tpl); if (ot.err) return bad(ot.err); }
+            await db().ref("/ordermsg/scn/names/" + key).set(name === def ? null : name);
+            for (const k of allow) if (tp[k] != null) await db().ref("/ordermsg/config/templates/" + k).set(norm(tp[k]).slice(0, 3000));
+            if (ot) { await db().ref("/ordermsg/scn/tpl/" + key).set(ot.t || null); await db().ref("/ordermsg/scn").update({ v: scn.v + 1 }); }
+          }
+          await addLog({ convId: "", orderNumber: "", cat: "", key: id, act: key ? "scn-save" : "scn-add", by: user.email, status: 0 });
+          return res.json(Object.assign(configView(await loadConfig()), { key: id }));
+        }
+
+        // 回覆規則圖：刪除（其實是停用，可以還原）或還原一個情境
+        case "scnOff": {
+          const scn = await loadScn(); const key = String(body.key || ""), off = body.off !== false;
+          if (!((CATS[key] && key !== "other") || C.NOTICE_LABEL[key] || (isCustomKey(key) && scn.custom[key]))) return res.status(400).json({ error: "這個情境不能刪除" });
+          await db().ref("/ordermsg/scn/off/" + key).set(off ? { by: user.email, at: Date.now() } : null);
+          await db().ref("/ordermsg/scn").update({ v: scn.v + 1, av: scn.av + (scn.custom[key] ? 1 : 0) });
+          await addLog({ convId: "", orderNumber: "", cat: "", key, act: off ? "scn-off" : "scn-on", by: user.email, status: 0 });
+          return res.json(configView(await loadConfig()));
+        }
+
+        // 回覆規則圖：客服確認這個情境的邏輯（沒問題／要調整＋備註）
+        case "scnReview": {
+          const scn = await loadScn(); const key = String(body.key || "");
+          if (!(CATS[key] || C.NOTICE_LABEL[key] || (isCustomKey(key) && scn.custom[key]))) return res.status(400).json({ error: "沒有這個情境" });
+          const st = ["ok", "fix"].indexOf(body.s) >= 0 ? String(body.s) : "";
+          const v = st ? { s: st, note: st === "fix" ? norm(body.note).slice(0, 300) : "", by: user.email, at: Date.now() } : null;
+          await db().ref("/ordermsg/scn/review/" + key).set(v);
+          return res.json({ ok: true, key, review: v });
+        }
+
+        // 回覆規則圖：單一類別的自動回覆開關（管理者）
+        case "scnAuto": {
+          adminOnly();
+          const key = String(body.key || "");
+          if (AUTO_KEYS().indexOf(key) < 0) return res.status(400).json({ error: "這個情境不能設定自動回覆" });
+          await db().ref("/ordermsg/config/auto/" + key).set(body.on === true);
+          await addLog({ convId: "", orderNumber: "", cat: "", key, act: body.on === true ? "scn-auto-on" : "scn-auto-off", by: user.email, status: 0 });
+          return res.json(configView(await loadConfig()));
         }
 
         // 現貨出貨天數：客服也可以改（倉庫塞車時切換），會記在紀錄裡
@@ -839,11 +953,13 @@ exports.ordermsg = onRequest(
 
         case "saveConfig": {
           adminOnly();
+          // 舊版頁面會把範本和自動回覆整包送回來，可能蓋掉別人剛在規則圖上改的內容，所以只收新版頁面的存檔
+          if (body.v !== 2) return res.status(409).json({ error: "這個頁面是舊版，請重新整理後再存" });
           const before = await loadConfig();
           const c = cleanConfig(body.config || {}, before);
           await db().ref("/ordermsg/config").set(Object.assign(c, { updatedAt: Date.now(), updatedBy: user.email }));
           await addLog({ convId: "", orderNumber: "", cat: "", act: c.live && !before.live ? "config-live" : "config", by: user.email, status: 0 });
-          return res.json({ ok: true, config: c });
+          return res.json(configView(await loadConfig()));
         }
 
         // 檢查報表連不連得上（管理者）
