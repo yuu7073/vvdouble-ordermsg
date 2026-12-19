@@ -95,9 +95,9 @@ svg{flex:none;display:block}
 .view{flex:1;min-width:0;min-height:0;display:none}
 .inbox{flex:none;width:392px;background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
 .ihead{flex:none;padding:18px 18px 12px}
-.ititle{display:flex;align-items:center;gap:10px}
+.ititle{display:flex;align-items:center;gap:8px}
 h1{margin:0;font-size:22px;font-weight:700;line-height:1.2}
-.mode{display:inline-flex;align-items:center;gap:7px;height:28px;padding:0 11px;border-radius:999px;background:var(--soft);color:var(--ink);font-size:12.5px;font-weight:500;line-height:1;white-space:nowrap}
+.mode{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:999px;background:var(--soft);color:var(--ink);font-size:12.5px;font-weight:500;line-height:1;white-space:nowrap}
 .mode i{width:8px;height:8px;border-radius:50%;background:var(--faint)}
 .mode.live i{background:var(--done)}
 .tiles{display:flex;gap:8px;margin-top:14px}
@@ -107,8 +107,6 @@ h1{margin:0;font-size:22px;font-weight:700;line-height:1.2}
 .tile span{font-size:12.5px;font-weight:500;line-height:1.3}
 .tile.on{background:var(--k);border-color:var(--k);color:var(--ko)}
 .tile.on b{color:inherit}
-.shipr{display:flex;align-items:center;gap:8px;margin-top:12px;font-size:12.5px;color:var(--mute)}
-.shipr b{color:var(--ink);font-weight:700}
 .srow{display:flex;gap:8px;margin-top:12px}
 .search{flex:1;min-width:0;display:flex;align-items:center;gap:8px;height:40px;padding:0 12px;border-radius:10px;background:var(--soft);color:var(--mute);border:1px solid transparent}
 .search:focus-within{border-color:var(--acc)}
@@ -266,7 +264,7 @@ tr.sel td{background:var(--sel)}
   .mepop{left:auto;right:8px;top:62px;bottom:auto}
   .inbox{width:auto;flex:1;min-width:0;border-right:0}
   .ihead{padding:14px 12px 10px}
-  .shipr,.lfoot{flex-wrap:wrap}
+  .ititle,.lfoot{flex-wrap:wrap}
   .conv{display:none;position:fixed;inset:0;z-index:30}
   .conv.open{display:flex}
   .back{display:inline-flex}
@@ -345,6 +343,7 @@ tr.sel td{background:var(--sel)}
         <div class="ititle">
           <h1>訊息</h1>
           <span class="sp"></span>
+          <span class="mode" id="shipNow" hidden></span>
           <span class="mode" id="mode"><i></i><b>試跑</b></span>
           <button type="button" class="ib rf" aria-label="重新整理" data-ico="refresh" data-s="16"></button>
         </div>
@@ -353,7 +352,6 @@ tr.sel td{background:var(--sel)}
           <button type="button" class="tile" data-k="ready"><b id="sReady">0</b><span>待確認</span></button>
           <button type="button" class="tile" data-k="done"><b id="sDone">0</b><span>已回覆</span></button>
         </div>
-        <div class="shipr"><b>現貨出貨</b><div class="seg" id="shipSeg"></div><span>工作天</span></div>
         <div class="srow">
           <label class="search" data-ico="search" data-s="17">
             <input id="q" type="search" placeholder="找訂單編號或內容" aria-label="找訂單編號或內容" autocomplete="off">
@@ -412,6 +410,7 @@ tr.sel td{background:var(--sel)}
           <h3>開關</h3>
           <div class="swrow main"><span>自動發送</span><label class="sw"><input type="checkbox" id="cfgLive" aria-label="自動發送"><i></i></label></div>
           <div class="swrow main"><span>自動登記到報表</span><label class="sw"><input type="checkbox" id="cfgRecord" aria-label="自動登記到報表"><i></i></label></div>
+          <div class="swrow main"><span>現貨出貨天數</span><div class="seg" id="shipSeg"></div></div>
           <div class="swrow main"><span>到店後第幾天提醒取件</span><select id="cfgRemind" class="recat" aria-label="到店後第幾天提醒取件"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option></select></div>
           <div class="grp">自動發送開啟時，哪些類型自動回</div>
           <div id="cfgAuto"></div>
@@ -572,6 +571,7 @@ var VVAuth = (function(){
       box.appendChild(b);
     });
     [].forEach.call(box.children, function(x){ x.classList.toggle('on', x.dataset.v === S.shipDays); });
+    var now = $('shipNow'); now.textContent = S.shipDays ? '現貨 ' + S.shipDays + ' 工作天' : ''; now.hidden = !S.shipDays;
   }
   function setMode(live){ var m = $('mode'); m.className = 'mode' + (live ? ' live' : ''); m.lastChild.textContent = live ? '自動回覆 開啟' : '試跑'; }
 
