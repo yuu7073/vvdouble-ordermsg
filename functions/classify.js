@@ -51,7 +51,7 @@ const CATS = {
 // 範本清單：key → 顯示名稱（內容由管理者在工具裡設定）
 const TEMPLATES = {
   return_form:  "退貨申請表（請客人提供品項、數量、原因、退款方式）",
-  return_guide: "退貨寄回說明",
+  return_guide: "退貨寄回說明　可用 [已填退款方式] [未填退款方式]",
   return_no:    "訂單商品都是 39 折以下或貼身衣物：第一次說明不提供退貨（客人再要求就照一般退貨）　可用 {不可退品項}",
   modify:       "訂單無法修改",
   ship_time:    "出貨時間（現貨訂單）　可用 {出貨天數}",
@@ -325,12 +325,12 @@ function noticeText(c, cfg) {
 }
 
 // 範本裡「[匯款]」「[已付款]」這種開頭的行：符合才留下（方括號拿掉），不符合整行不出現
-const LINE_TAGS = ["匯款", "退刷", "購物金", "已付款", "貨到付款"];
+const LINE_TAGS = ["匯款", "退刷", "購物金", "已付款", "貨到付款", "已填退款方式", "未填退款方式"];
 const tagOf = (line) => { const m = String(line).match(/^\s*\[([^\[\]]+)\]\s?(.*)$/); return m && LINE_TAGS.indexOf(m[1]) >= 0 ? m : null; };
 const hasTagLine = (text) => norm(text).split("\n").some((l) => !!tagOf(l));
 function fill(text, vars) {
   const v = vars || {};
-  const on = [v["退款方式"], v["付款"]].filter(Boolean);
+  const on = [v["退款方式"], v["付款"], v["退款方式狀態"]].filter(Boolean);
   return String(text || "").split("\n").map((l) => { const m = tagOf(l); return !m ? l : on.indexOf(m[1]) >= 0 ? m[2] : null; }).filter((l) => l !== null).join("\n")
     .replace(/\{([^{}]+)\}/g, (m, k) => (v[k] != null ? String(v[k]) : m));
 }

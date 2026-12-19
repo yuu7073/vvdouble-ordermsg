@@ -182,6 +182,9 @@ BASE_CATS.forEach((k) => assert(CATS[k], "bad base cat: " + k));
   assert.strictEqual(C2.hasTagLine("DEAR\n再麻煩您回覆【整筆訂單】"), false);
   assert.strictEqual(fill("a\n[已付款]帶證件\nb", { "付款": "貨到付款" }), "a\nb");
   assert.strictEqual(fill("a\n[已付款]帶證件\nb", { "付款": "已付款" }), "a\n帶證件\nb");
+  // 退貨申請有沒有寫退款方式：只留符合的那一行
+  assert.strictEqual(fill("[已填退款方式]登記好囉\n[未填退款方式]請回覆退款方式\n寄回門市", { "退款方式狀態": "未填退款方式" }), "請回覆退款方式\n寄回門市");
+  assert.strictEqual(fill("[已填退款方式]登記好囉\n[未填退款方式]請回覆退款方式\n寄回門市", { "退款方式狀態": "已填退款方式" }), "登記好囉\n寄回門市");
   // 輪替：同一則訊息結果固定；不同訊息會出現兩種開頭；正文不變
   const seen = {}; for (let i = 0; i < 40; i++) { const t = plan("ship_time", cfg, {}, "conv" + i).text; assert.strictEqual(t, plan("ship_time", cfg, {}, "conv" + i).text); assert.ok(/目前現貨5-7工作天\(不含假日\)出貨完畢呦></.test(t)); seen[t] = 1; assert.ok(!/感謝您的回覆/.test(t), "問出貨不該出現感謝您的回覆"); }
   assert.ok(Object.keys(seen).some((t) => /^DEAR 您好 /.test(t)) && Object.keys(seen).some((t) => /^DEAR 目前/.test(t)));

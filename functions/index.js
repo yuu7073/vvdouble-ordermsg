@@ -14,8 +14,8 @@ const SHOPLINE_TOKEN = defineSecret("SHOPLINE_TOKEN"); // 與官網批次中心�
 const ANTHROPIC_KEY = defineSecret("ANTHROPIC_KEY"); // 與官網批次中心共用；AI 判讀用
 admin.initializeApp();
 
-const VERSION = "2026-12-19c";
-const RULES_V = 15; // 判斷規則改版時加一：還沒處理的訊息會用新規則重新判一次
+const VERSION = "2026-12-20a";
+const RULES_V = 16; // 判斷規則改版時加一：還沒處理的訊息會用新規則重新判一次
 const SL = "https://open.shopline.io/v1";
 const TOOL = "ordermsg";
 const MAX_AUTO_PER_SCAN = 20;
@@ -43,6 +43,13 @@ function parseForm(text, labels) {
   if (!pa.reason && pr.reason) pa.reason = pr.reason;
   if (!pa.method && pr.method) pa.method = pr.method;
   return pa;
+}
+// 退貨申請有沒有寫退款方式：欄位拆得出來就算有；客人把說明的括號留著、後面才寫的也算
+function formMethod(text, labels) {
+  const m = parseForm(text, labels).method;
+  if (m) return m;
+  const line = norm(text).split("\n").filter((l) => /退款方式|退費方式/.test(l)).map((l) => l.replace(/[(（][^()（）]*[)）]/g, " ")).join(" ");
+  return line ? C.pickRefundMethod(line) || "" : "";
 }
 // 規則認不出來（或只當成客套）的類別：AI 判得出來時，改用 AI 的類別帶建議給客服
 const VAGUE = ["other", "answer", "return_other", "ship_other", "after_notice", "closing", "thanks"];
@@ -313,6 +320,13 @@ async function decide(base, it, cfg, lazyRows, st, text, opt) {
       }
     } catch (e) { holdWhy = "訂單讀取失敗，沒辦法確認商品能不能退"; }
   }
+  // 退貨申請：沒寫退款方式的，回覆第一句要先提醒（範本用 [未填退款方式]／[已填退款方式] 開頭的行）
+  let noMethod = false;
+  if (cat === "return_form") {
+    noMethod = o.full ? !formMethod(text, o.labels) : !!o.noMethod;
+    vars = Object.assign({}, vars, { "退款方式狀態": noMethod ? "未填退款方式" : "已填退款方式" });
+    if (noMethod && !why) why = "客人沒寫退款方式，回覆第一句已加上提醒";
+  }
   if (cat === "thanks" && ((st && st.thanked) || !norm((cfg.templates || {}).thanks))) cat = "closing"; // 同一張訂單道謝只回一次；沒設定範本就照舊不用回
   if (cat === "ship_time" || cat === "ship_preorder") { const sh = await shipOf(oid); cat = sh.cat; vars = sh.vars || null; why = sh.why || ""; }
   if (cat === "cancel" || cat === "cancel_ok" || cat === "cancel_no" || cat === "cancel_done") {
@@ -330,7 +344,7 @@ async function decide(base, it, cfg, lazyRows, st, text, opt) {
   if (why && !p.why) p.why = why;
   if (cat === "bank_check") p.why = bankWhy || "匯款資料要確認";
   else if (bankWhy && !p.why) p.why = bankWhy;
-  p.bankWhy = bankWhy; p.bankAsk = bankAsk;
+  p.bankWhy = bankWhy; p.bankAsk = bankAsk; p.noMethod = noMethod;
   if (holdWhy) { p.auto = false; p.why = holdWhy; } // 有範本也先給客服看
   if (cat === "return_form" && bankWhy && p.mode === "reply") {
     const rc = recheckTail(cfg, bankAsk);
@@ -521,7 +535,7 @@ async function runScan(by) {
       }
     }
     out[act]++;
-    await ref.set(Object.assign({ lastMsgId: lm.id, custMsgId: (tr && tr.lastId) || lm.id, under: !fromCustomer, msgAt: lm.created_at || "", cat: p.cat, baseCat: g.eff.cat, ruleCat: base.cat, bank: !!base.bank, bankWhy: p.bankWhy || "", bankAsk: p.bankAsk || "", urgent: !!base.urgent, rv: RULES_V, act, rec: rec || prevRec || "", at: Date.now(), orderNumber: it.order_number || "" }, keep, aiState(ai, g, aiTry, labels)));
+    await ref.set(Object.assign({ lastMsgId: lm.id, custMsgId: (tr && tr.lastId) || lm.id, under: !fromCustomer, msgAt: lm.created_at || "", cat: p.cat, baseCat: g.eff.cat, ruleCat: base.cat, bank: !!base.bank, bankWhy: p.bankWhy || "", bankAsk: p.bankAsk || "", noMethod: !!p.noMethod, urgent: !!base.urgent, rv: RULES_V, act, rec: rec || prevRec || "", at: Date.now(), orderNumber: it.order_number || "" }, keep, aiState(ai, g, aiTry, labels)));
     if (!redo || act === "sent" || act === "failed" || (rec && rec !== "exists")) await addLog(Object.assign({ src: "scan", convId: it.id, orderNumber: it.order_number || "", cat: p.cat, act, rec, op, tpl: act === "sent" ? p.tpl : "", msgAt: lm.created_at || "", by: by || "排程", status }, ai && !ai.err ? { ai: ai.cat, aiSame: !!g.same, rule: base.cat } : {}, g.use ? { aiUse: 1 } : {}, ai && ai.err ? { aiErr: 1 } : {}));
   }
   // 助理在報表勾了「已退款」→ 通知客人
@@ -599,7 +613,7 @@ exports.ordermsg = onRequest(
             }
             const sub = { ship_preorder: "ship_time", cancel_ok: "cancel", cancel_no: "cancel", cancel_done: "cancel", refund_wait: "refund_status", refund_done: "refund_status", bank_ask: "refund_method" };
             if (sub[base.cat]) base = { cat: sub[base.cat], bank: base.bank };
-            const p = done ? plan(base.cat, cfg, null) : await decide(base, it, cfg, lazyRows, st0, text, { full, bankWhy: st ? st.bankWhy || "" : "", bankAsk: st ? st.bankAsk || "" : "" });
+            const p = done ? plan(base.cat, cfg, null) : await decide(base, it, cfg, lazyRows, st0, text, { full, bankWhy: st ? st.bankWhy || "" : "", bankAsk: st ? st.bankAsk || "" : "", noMethod: !!(st && st.noMethod) });
             if (under) { p.auto = false; if (!p.why) p.why = "上面有內部備註"; }
             const an = done || !cfg.ai ? "" : aiNoteOf(st);
             if (an) { p.auto = false; if ((p.why || "").indexOf(an) < 0) p.why = p.why ? p.why + "；" + an : an; }

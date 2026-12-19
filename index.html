@@ -159,7 +159,7 @@ select.hb{padding:0 8px;max-width:118px}
 .ctop .cl{font-size:13px;font-weight:700;color:var(--mute)}
 .sb{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);font-size:13px;font-weight:500;line-height:1}
 .sb:hover{border-color:var(--ink)}
-.composer textarea{display:block;width:100%;height:84px;max-height:40vh;border:1.5px solid var(--line);border-radius:12px;padding:11px 14px;background:var(--panel);color:var(--ink);font-size:15px;line-height:1.75;resize:vertical}
+.composer textarea{display:block;width:100%;height:84px;max-height:42vh;border:1.5px solid var(--line);border-radius:12px;padding:11px 14px;background:var(--panel);color:var(--ink);font-size:15px;line-height:1.75;resize:vertical}
 .composer textarea:focus{outline:0;border-color:var(--acc)}
 .cbar{display:flex;align-items:center;gap:10px;margin-top:10px;flex-wrap:wrap}
 .cbar .btn{height:42px}
@@ -503,7 +503,7 @@ var VVAuth = (function(){
 (function(){
   var ADMIN_ORDER = 'https://admin.shoplineapp.com/admin/vvdoubleservice206/orders/';
   var $ = function(id){ return document.getElementById(id); };
-  var S = { view: 'desk', page: 1, items: [], kind: '', cat: '', q: '', sel: '', orderOpen: false, me: null, cats: {}, tpls: {}, short: {}, groups: [], baseCats: [], noticeLabels: {}, cfg: null, autoKeys: [], lineTags: [], shipOpts: [], shipDays: '', hasSheet: false, cfgBuilt: false, logRows: [], logF: '' };
+  var S = { view: 'desk', page: 1, items: [], kind: '', cat: '', q: '', sel: '', me: null, cats: {}, tpls: {}, short: {}, groups: [], baseCats: [], noticeLabels: {}, cfg: null, autoKeys: [], lineTags: [], shipOpts: [], shipDays: '', hasSheet: false, cfgBuilt: false, logRows: [], logF: '' };
   var KORDER = { todo: 0, ready: 1, done: 2 };
 
   /* 圖示：固定的線條圖，不含任何外部資料 */
@@ -642,18 +642,20 @@ var VVAuth = (function(){
   }
   function renderDesk(){ renderTiles(); renderCats(); renderRows(); }
 
-  /* 浮窗：一次只開一個範本浮窗；按 Esc 或點外面關閉 */
-  var POP = { tpl: null, tplBtn: null };
+  /* 浮窗（訂單資訊、範本、帳號）：點浮窗以外的地方或按 Esc 就關閉 */
+  var POP = { tpl: null, tplBtn: null, ord: null, ordBtn: null, ordSet: null };
+  function closeOrd(){ if (POP.ord && !POP.ord.hidden && POP.ordSet) POP.ordSet(false); }
   function closeTpl(){ if (POP.tpl) { POP.tpl.hidden = true; if (POP.tplBtn) POP.tplBtn.setAttribute('aria-expanded', 'false'); } }
   function closeMe(){ $('mePop').hidden = true; $('meBtn').setAttribute('aria-expanded', 'false'); }
   document.addEventListener('click', function(e){
     if (POP.tpl && !POP.tpl.hidden && !POP.tpl.contains(e.target) && !(POP.tplBtn && POP.tplBtn.contains(e.target))) closeTpl();
+    if (POP.ord && !POP.ord.hidden && !POP.ord.contains(e.target) && !(POP.ordBtn && POP.ordBtn.contains(e.target))) closeOrd();
     if (!$('mePop').hidden && !$('mePop').contains(e.target) && !$('meBtn').contains(e.target)) closeMe();
   });
-  document.addEventListener('keydown', function(e){ if (e.key !== 'Escape') return; if (POP.tpl && !POP.tpl.hidden) { closeTpl(); if (POP.tplBtn) POP.tplBtn.focus(); } else if (!$('mePop').hidden) closeMe(); });
+  document.addEventListener('keydown', function(e){ if (e.key !== 'Escape') return; if (POP.tpl && !POP.tpl.hidden) { closeTpl(); if (POP.tplBtn) POP.tplBtn.focus(); } else if (POP.ord && !POP.ord.hidden) { closeOrd(); if (POP.ordBtn) POP.ordBtn.focus(); } else if (!$('mePop').hidden) closeMe(); });
 
   function emptyDetail(){
-    var d = $('detail'); d.textContent = ''; d.classList.remove('open'); d.removeAttribute('data-k'); POP.tpl = null; POP.tplBtn = null;
+    var d = $('detail'); d.textContent = ''; d.classList.remove('open'); d.removeAttribute('data-k'); POP.tpl = null; POP.tplBtn = null; POP.ord = null; POP.ordBtn = null; POP.ordSet = null;
     var e = h('div', 'dempty'); e.insertAdjacentHTML('afterbegin', svg('msg', 34));
     e.appendChild(h('div', '', '選取一則訊息')); d.appendChild(e);
   }
@@ -669,7 +671,7 @@ var VVAuth = (function(){
     var tt = h('div', 'ct'); tt.appendChild(h('div', 'dno', it.orderNumber || it.orderId));
     var sub = h('div', 'dsub'); sub.appendChild(h('span', '', it.fromCustomer ? (it.label || '其他') : '店家最後回覆')); var osub = h('span', '', ''); sub.appendChild(osub);
     tt.appendChild(sub); hd.appendChild(tt);
-    var obtn = hi('button', 'hb' + (S.orderOpen ? ' on' : ''), 'box', '訂單資訊'); obtn.setAttribute('aria-expanded', S.orderOpen ? 'true' : 'false'); hd.appendChild(obtn);
+    var obtn = hi('button', 'hb', 'box', '訂單資訊'); obtn.setAttribute('aria-expanded', 'false'); hd.appendChild(obtn);
     if (pending && S.baseCats.length) {
       var rc = h('select', 'hb'); rc.setAttribute('aria-label', '改分類');
       var o0 = h('option', '', '改分類'); o0.value = ''; rc.appendChild(o0);
@@ -683,11 +685,12 @@ var VVAuth = (function(){
     }
     var adm = hi('a', 'hb', 'ext', 'Shopline'); adm.href = ADMIN_ORDER + encodeURIComponent(it.orderId); adm.target = '_blank'; adm.rel = 'noopener'; hd.appendChild(adm);
     d.appendChild(hd);
-    // 訂單資訊浮窗（開關狀態在這次使用期間會記住）
-    var op = h('div', 'pop opop'); op.setAttribute('role', 'dialog'); op.setAttribute('aria-label', '訂單資訊'); op.hidden = !S.orderOpen;
+    // 訂單資訊浮窗
+    var op = h('div', 'pop opop'); op.setAttribute('role', 'dialog'); op.setAttribute('aria-label', '訂單資訊'); op.hidden = true;
     var oph = h('div', 'ph'); oph.appendChild(h('b', '', '訂單資訊')); var ox = hi('button', 'ib', 'x', null, 16); ox.setAttribute('aria-label', '關閉'); oph.appendChild(ox); op.appendChild(oph);
     var ob = h('div'); ob.appendChild(h('div', 'who', '讀取中')); op.appendChild(ob); d.appendChild(op);
-    function setOrder(on){ S.orderOpen = on; op.hidden = !on; obtn.classList.toggle('on', on); obtn.setAttribute('aria-expanded', on ? 'true' : 'false'); }
+    function setOrder(on){ op.hidden = !on; obtn.classList.toggle('on', on); obtn.setAttribute('aria-expanded', on ? 'true' : 'false'); }
+    POP.ord = op; POP.ordBtn = obtn; POP.ordSet = setOrder;
     obtn.addEventListener('click', function(){ setOrder(op.hidden); });
     ox.addEventListener('click', function(){ setOrder(false); obtn.focus(); });
     // 重點列：這則的處理方式與原因
@@ -702,7 +705,7 @@ var VVAuth = (function(){
     // 回覆區（只建一次，打字時不重畫）
     var cp = h('div', 'composer');
     var ta = h('textarea'); ta.placeholder = '輸入回覆內容'; ta.setAttribute('aria-label', '回覆內容'); ta.value = it.reply || '';
-    function fitTa(){ ta.style.height = 'auto'; ta.style.height = Math.min(170, Math.max(84, ta.scrollHeight + 3)) + 'px'; }
+    function fitTa(){ ta.style.height = 'auto'; ta.style.height = Math.min(316, Math.max(84, ta.scrollHeight + 3)) + 'px'; }
     ta.addEventListener('input', fitTa); requestAnimationFrame(fitTa);
     var tplKey = it.reply ? (it.tpl || '') : '', baseText = it.reply || '';
     function willCancel(){ return it.op === 'cancel' && tplKey === 'cancel_ok'; }
