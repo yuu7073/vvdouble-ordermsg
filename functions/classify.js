@@ -14,6 +14,7 @@ const CATS = {
   return_no:     { label: "不提供退貨的商品", mode: "reply", tpl: "return_no" },
   return_other:  { label: "退貨後續", mode: "human" },
   return_sent:   { label: "已寄回", mode: "reply", tpl: "return_sent" },
+  sent_bank:     { label: "已寄回＋退款資料", mode: "reply", tpl: "return_sent" },
   return_progress: { label: "問退貨包裹進度", mode: "human" },
   refund_method: { label: "回覆退款方式", mode: "reply", tpl: "refund_method" },
   bank_ask:      { label: "選匯款・還沒給帳戶", mode: "reply", tpl: "bank_ask" },
@@ -81,7 +82,7 @@ const TPL_SHORT = { return_no: "不提供退貨", thanks: "不會", keep_order: 
 // 分類群組（畫面左側用）
 const GROUPS = [
   { key: "ship", label: "出貨", cats: ["ship_time", "ship_preorder", "ship_other"] },
-  { key: "return", label: "退貨退款", cats: ["return_ask", "return_no", "return_form", "return_sent", "return_progress", "return_other", "refund_method", "bank_ask", "refund_info", "bank_check", "refund_status", "refund_wait", "refund_done"] },
+  { key: "return", label: "退貨退款", cats: ["return_ask", "return_no", "return_form", "return_sent", "sent_bank", "return_progress", "return_other", "refund_method", "bank_ask", "refund_info", "bank_check", "refund_status", "refund_wait", "refund_done"] },
   { key: "order", label: "訂單異動", cats: ["cancel", "cancel_part", "cancel_ok", "cancel_no", "cancel_done", "keep_order", "modify", "address", "deadline", "price", "invoice"] },
   { key: "product", label: "商品", cats: ["product", "size_q", "defect", "exchange"] },
   { key: "misc", label: "其他", cats: ["multi", "answer", "after_notice", "urge", "member", "english", "image", "other", "thanks", "closing"] },
@@ -244,6 +245,8 @@ function withContext(base, text, prev, hasImage) {
   const t = norm(text), q = hasQuestion(t);
   const SENT = /已.{0,6}寄回|已寄出|寄件了|寄出了|已經寄|寄回了|寄回囉|寄出去了|已前往.{0,6}(?:退件|寄件|寄回)|已完成寄件|已寄.{0,3}交貨便|寄件(?:收據|單據|編號|代碼|明細)|繳款證明|交貨便(?:代碼|單號)/;
   const prevAsks = /[?？]|嗎|呢/.test(String(prev).slice(-40));
+  // 同一則裡說「已寄出」又給了匯款資料：登記匯款資料，回覆用已寄回的範本
+  if (c === "refund_info" && !q && new RegExp(SENT.source + "|已寄件|已.{0,12}寄出").test(t)) return { cat: "sent_bank", bank: true };
   // 客服問「維持原訂單還是取消」，客人回維持原訂單（常會帶到「出貨」，不是在問出貨時間）
   const prevKeep = /維持原(?:訂|定)單|是否維持|或是需要取消|僅能整筆.{0,6}取消/.test(String(prev).slice(-120));
   const keepSay = /原(?:訂|定)單|原本的?訂單|維持|照原|照舊|不取消|不用取消|不改了|不用改|直接出貨|(?:出貨|寄出)(?:吧|就好|即可|就可以)/.test(t);
@@ -269,7 +272,7 @@ function withContext(base, text, prev, hasImage) {
   return base;
 }
 
-const FAMILY = { keep_order: "modify", ship_time: "ship", ship_other: "ship", return_ask: "return", return_no: "return", return_form: "return", return_sent: "return", return_other: "return", return_progress: "return",
+const FAMILY = { keep_order: "modify", sent_bank: "return", ship_time: "ship", ship_other: "ship", return_ask: "return", return_no: "return", return_form: "return", return_sent: "return", return_other: "return", return_progress: "return",
   refund_info: "return", refund_method: "return", refund_status: "refund", cancel: "cancel", modify: "modify", product: "product", defect: "defect", other: "other" };
 
 // 一次客人發話（可能連續留了好幾則）→ 類別
@@ -451,7 +454,7 @@ function nonReturnable(order) {
     const price = dollars(it.price), paid = dollars(it.item_price);
     const cheap = it.item_type === "Product" && price > 0 && paid > 0 && paid <= price * 0.39 + 0.5;
     const intimate = INTIMATE.test(title);
-    if (cheap || intimate) list.push({ title, why: cheap ? "39折以下" : "貼身衣物" });
+    if (cheap || intimate) list.push({ title, why: cheap ? "39折以下" : "貼身衣物", flag: cheap ? "有特價品" : "有貼身衣物" });
   });
   return { list, all: items.length > 0 && list.length === items.length };
 }

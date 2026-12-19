@@ -4,6 +4,7 @@
 const C = require("./classify");
 
 const MODEL = "claude-haiku-5-5";
+const AI_V = 2; // 類別或說明改版就加一，還在待處理的訊息會重新請 AI 判一次
 const half = (s) => String(s || "").replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0));
 const norm = (s) => String(s || "").replace(/\r/g, "").trim();
 
@@ -12,7 +13,8 @@ const AI_CATS = [
   ["ship_other", "出貨、配送有狀況：顯示已出貨但沒收到、物流異常、想改到貨時間、人不在等，不是單純問時間"],
   ["return_ask", "說想退貨、問怎麼退，但還沒提供退貨資料"],
   ["return_form", "提供了退貨申請資料（款式、數量、原因、退款方式其中幾項），常常是把客服的問句整段複製再填"],
-  ["return_sent", "說退貨包裹已經寄出，或是貼了寄件收據"],
+  ["return_sent", "說退貨包裹已經寄出，或是貼了寄件收據（沒有同時給匯款資料）"],
+  ["sent_bank", "同一則留言裡說退貨包裹已經寄出，同時提供了退款方式或匯款帳戶資料"],
   ["return_progress", "問退貨包裹收到了沒、處理到哪裡"],
   ["return_other", "其他退貨之後的事"],
   ["refund_method", "回答要用哪種退款方式（購物金、退刷、匯款）；客服在問退款方式、客人回其中一種，就選這個，不要選 answer"],
@@ -148,4 +150,4 @@ async function judge(key, input, fetchImpl) {
   } finally { clearTimeout(tm); }
 }
 
-module.exports = { MODEL, AI_CATS, CAT_KEYS, family, agree, maskForAI, buildUser, parseReply, parseWithLabels, judge, SYSTEM };
+module.exports = { MODEL, AI_V, AI_CATS, CAT_KEYS, family, agree, maskForAI, buildUser, parseReply, parseWithLabels, judge, SYSTEM };
