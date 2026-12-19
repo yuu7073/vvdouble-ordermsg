@@ -112,8 +112,8 @@ input,textarea{font:inherit;color:inherit}
 .dhead .dno{font-size:15px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.3}
 .dhead .dsub{display:flex;align-items:center;gap:8px;margin-top:3px;color:var(--mute);font-size:12px;flex-wrap:wrap}
 .back{display:none}
-.dorder{flex:none;max-height:38%;overflow:auto;padding:12px 16px;border-bottom:1px solid var(--soft);background:#FBFBFC}
-.dscroll{flex:1;min-height:0;overflow:auto;padding:14px 16px}
+.dorder{flex:none;max-height:32%;overflow:auto;padding:10px 16px;border-bottom:1px solid var(--soft);background:#FBFBFC}
+.dscroll{flex:1;min-height:170px;overflow:auto;padding:14px 16px}
 .obox{font-size:12.5px}
 .kv{display:flex;flex-wrap:wrap;gap:6px 18px;color:var(--mute)}
 .kv b{color:var(--ink);font-weight:500;margin-left:5px}
@@ -121,6 +121,8 @@ input,textarea{font:inherit;color:inherit}
 .item{display:flex;align-items:baseline;gap:8px}
 .item .nm{flex:1;min-width:0;word-break:break-word}
 .item .q{color:var(--faint);font-variant-numeric:tabular-nums}
+.items.fold .item:nth-child(n+3){display:none}
+.more{margin-top:6px;border:0;background:none;padding:0;color:var(--blue);font-size:12px;cursor:pointer}
 .pill{display:inline-flex;align-items:center;justify-content:center;height:20px;padding:0 8px;border-radius:999px;line-height:1;font-size:11px;font-weight:500;background:var(--soft);color:var(--mute);white-space:nowrap}
 .pill.ok{background:var(--okbg);color:var(--ok)}.pill.warn{background:var(--warnbg);color:var(--warn)}.pill.bad{background:var(--badbg);color:var(--bad)}.pill.blue{background:var(--bluebg);color:var(--blue)}
 .thread{display:flex;flex-direction:column;gap:9px}
@@ -133,7 +135,7 @@ input,textarea{font:inherit;color:inherit}
 .chip{flex:none;border:1px solid var(--line);background:#fff;border-radius:999px;height:24px;padding:0 10px;display:inline-flex;align-items:center;line-height:1;font-size:11.5px;color:var(--mute)}
 .chip:hover{border-color:var(--ink);color:var(--ink)}
 .chip.on{background:var(--ink);border-color:var(--ink);color:#fff}
-.composer textarea{display:block;width:100%;height:112px;border:1px solid var(--line);border-radius:10px;padding:9px 11px;font-size:13px;line-height:1.6;resize:vertical;background:#fff}
+.composer textarea{display:block;width:100%;height:76px;max-height:40vh;border:1px solid var(--line);border-radius:10px;padding:9px 11px;font-size:13px;line-height:1.6;resize:vertical;background:#fff}
 .composer textarea:focus{outline:0;border-color:var(--ink)}
 .cbar{display:flex;align-items:center;gap:8px;margin-top:9px;flex-wrap:wrap}
 .cbar .msg{color:var(--mute);font-size:12px}
@@ -590,6 +592,9 @@ var VVAuth = (function(){
     // 回覆區（只建一次，打字時不重畫）
     var cp = h('div', 'composer');
     var bar = h('div', 'tplbar'); var ta = h('textarea'); ta.placeholder = '輸入回覆內容'; ta.value = it.reply || '';
+    // 回覆框照內容長高，最高 160，不佔掉對話的位置；只改高度，不重畫
+    function fitTa(){ ta.style.height = 'auto'; ta.style.height = Math.min(160, Math.max(76, ta.scrollHeight + 2)) + 'px'; }
+    ta.addEventListener('input', fitTa); requestAnimationFrame(fitTa);
     var tplKey = it.reply ? (it.tpl || '') : '', baseText = it.reply || '';
     function willCancel(){ return it.op === 'cancel' && tplKey === 'cancel_ok'; }
     Object.keys(S.tpls).forEach(function(k){
@@ -597,7 +602,7 @@ var VVAuth = (function(){
       if (k === 'cancel_ok' && it.op !== 'cancel') return; // 這則範本會連同取消訂單，只在可取消的訂單出現
       if (k === 'pickup_remind' || k === 'overdue_notice') return; // 主動通知用的，不放在回覆區
       var c = h('button', 'chip' + (k === tplKey ? ' on' : ''), S.short[k] || k);
-      c.addEventListener('click', function(){ ta.value = k === it.tpl && it.reply ? it.reply : text.replace(/\{出貨天數\}/g, S.shipDays || '{出貨天數}'); tplKey = k; baseText = ta.value; [].forEach.call(bar.children, function(x){ x.classList.remove('on'); }); c.classList.add('on'); clearTimeout(timer); disarm(); ta.focus(); });
+      c.addEventListener('click', function(){ ta.value = k === it.tpl && it.reply ? it.reply : text.replace(/\{出貨天數\}/g, S.shipDays || '{出貨天數}'); tplKey = k; baseText = ta.value; fitTa(); [].forEach.call(bar.children, function(x){ x.classList.remove('on'); }); c.classList.add('on'); clearTimeout(timer); disarm(); ta.focus(); });
       bar.appendChild(c);
     });
     if (bar.children.length) cp.appendChild(bar);
@@ -655,6 +660,14 @@ var VVAuth = (function(){
         var its = h('div', 'items');
         (o.items || []).forEach(function(x){ var r = h('div', 'item'); r.appendChild(h('span', 'nm', x.name)); r.appendChild(h('span', 'q', '×' + x.qty)); r.appendChild(h('span', 'pill ' + (x.pre ? 'warn' : ''), x.pre ? '預購' + (x.date ? ' ' + x.date : '') : '現貨')); its.appendChild(r); });
         ob.appendChild(its);
+        // 商品多的訂單先收起來，只顯示前兩件，把位置留給對話
+        var nIt = (o.items || []).length;
+        if (nIt > 2) {
+          its.classList.add('fold');
+          var mb = h('button', 'more', '共 ' + nIt + ' 件，展開'); mb.type = 'button';
+          mb.addEventListener('click', function(){ var f = its.classList.toggle('fold'); mb.textContent = f ? '共 ' + nIt + ' 件，展開' : '收合'; });
+          ob.appendChild(mb);
+        }
       }
       (j.thread || []).slice().reverse().forEach(function(x){
         var b = h('div', 'm' + (x.note ? ' note' : x.byMerchant ? ' me' : ''));
