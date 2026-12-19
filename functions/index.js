@@ -14,29 +14,49 @@ const SHOPLINE_TOKEN = defineSecret("SHOPLINE_TOKEN"); // 與官網批次中心�
 const ANTHROPIC_KEY = defineSecret("ANTHROPIC_KEY"); // 與官網批次中心共用；AI 判讀用
 admin.initializeApp();
 
-const VERSION = "2026-12-18d";
-const RULES_V = 13; // 判斷規則改版時加一：還沒處理的訊息會用新規則重新判一次
+const VERSION = "2026-12-19a";
+const RULES_V = 14; // 判斷規則改版時加一：還沒處理的訊息會用新規則重新判一次
 const SL = "https://open.shopline.io/v1";
 const TOOL = "ordermsg";
 const MAX_AUTO_PER_SCAN = 20;
-const MAX_AI_PER_SCAN = 12;
+const MAX_AI_PER_SCAN = 24;
+const MAX_AI_TRY = 3; // AI 沒回應時，隔一輪再問，最多問幾次
 
 // ---------- AI 判讀（只比對，不影響回覆）----------
 const aiKey = () => { try { return ANTHROPIC_KEY.value() || ""; } catch (e) { return ""; } };
-// 同一次客人發話：規則怎麼判、AI 怎麼判、拆欄位一不一樣。任何錯誤都只記下來，不往外丟
-async function aiShadow(tr, text, ruleCat) {
+// 請 AI 判讀一次客人發話。任何錯誤都只回 { err }，不往外丟
+async function aiJudge(tr, text) {
   const key = aiKey();
   if (!key) return { err: "沒有設定 AI 金鑰" };
   try {
-    const a = await AI.judge(key, { text, prev: (tr && tr.prev) || "", hasImage: !!(tr && tr.hasImage) });
-    const out = { cat: a.cat, same: AI.agree(ruleCat, a.cat), usage: a.usage };
-    if (a.cat === "return_form" || a.cat === "refund_info" || ruleCat === "return_form" || ruleCat === "refund_info") {
-      const pr = C.parseReturn(text), pa = AI.parseWithLabels(text, a.lines, a.method);
-      const dg = (x) => String(x || "").replace(/\D/g, "");
-      out.form = pa ? { same: !!pa.bank === !!pr.bank && dg(pa.bank) === dg(pr.bank) && (pa.method || "") === (pr.method || ""), ruleBank: !!pr.bank, aiBank: !!pa.bank, ruleMethod: pr.method || "", aiMethod: pa.method || "", aiBankOk: pa.bank ? C.bankCheck(pa.bank).ok : null, ruleBankOk: pr.bank ? C.bankCheck(pr.bank).ok : null } : { same: null };
-    }
-    return out;
+    const a = await AI.judge(key, { text, prev: (tr && tr.prev) || "", hasImage: !!(tr && tr.hasImage), history: (tr && tr.history) || [] });
+    return { cat: a.cat, lines: a.lines || [], method: a.method || "", usage: a.usage };
   } catch (e) { return { err: String(e.message || e).slice(0, 200) }; }
+}
+// 退貨申請拆欄位：AI 有把每一行分好就用 AI 的分法（內容都取自原文），沒有就用規則；AI 沒分到匯款資料但規則有抓到，補回來
+function parseForm(text, labels) {
+  const pr = C.parseReturn(text);
+  const pa = labels && labels.lines && labels.lines.length ? AI.parseWithLabels(text, labels.lines, labels.method) : null;
+  if (!pa) return pr;
+  if (!pa.bank && pr.bank) { pa.bank = pr.bank; if (!pa.method) pa.method = pr.method; }
+  if (!pa.items && pr.items) pa.items = pr.items;
+  if (!pa.reason && pr.reason) pa.reason = pr.reason;
+  if (!pa.method && pr.method) pa.method = pr.method;
+  return pa;
+}
+// 規則認不出來（或只當成客套）的類別：AI 判得出來時，改用 AI 的類別帶建議給客服
+const VAGUE = ["other", "answer", "return_other", "ship_other", "after_notice", "closing", "thanks"];
+const AI_NO_ADOPT = ["other", "answer", "multi", "closing"];
+// 規則和 AI 的判斷合起來：回傳實際要用的類別、要不要擋自動回覆、給客服看的說明
+function gateOf(base, ai) {
+  if (!ai) return { eff: base, hold: false, note: "" };
+  if (ai.err) return { eff: base, hold: true, note: "AI 還沒判讀，先不自動回" };
+  const same = AI.agree(base.cat, ai.cat);
+  if (same) return { eff: base, hold: false, note: "", same: true };
+  const aiLabel = (CATS[ai.cat] || {}).label || ai.cat;
+  if (VAGUE.indexOf(base.cat) >= 0 && AI_NO_ADOPT.indexOf(ai.cat) < 0 && CATS[ai.cat])
+    return { eff: Object.assign({}, base, { cat: ai.cat }), hold: true, use: true, same: false, note: "規則認不出來，照 AI 判的「" + aiLabel + "」帶入，請確認" };
+  return { eff: base, hold: true, same: false, note: "AI 判成「" + aiLabel + "」，和規則不一樣，請確認" };
 }
 // 一串訊息（由新到舊）裡最近一次客人發話：連續的客人訊息、客服在那之前說的上一句、客服後來怎麼回
 function lastCustomerTurn(thread) {
@@ -46,7 +66,7 @@ function lastCustomerTurn(thread) {
   const parts = []; const texts = []; let hasImage = false, at = "";
   while (i < pub.length && !pub[i].byMerchant) { const m = pub[i]; if (!at) at = m.at; if (m.type === "image") hasImage = true; if (m.text) texts.unshift(m.text); parts.unshift({ type: m.type, text: m.text || "" }); i++; }
   const prev = i < pub.length ? (pub[i].text || "") : "";
-  return parts.length ? { text: texts.join("\n"), parts, hasImage, prev, after, at } : null;
+  return parts.length ? { text: texts.join("\n"), parts, hasImage, prev, after, at, history: historyOf(pub.slice(i + 1)) } : null;
 }
 const TAB = "退貨退款";
 
@@ -83,7 +103,7 @@ async function loadConfig() {
   const s = await db().ref("/ordermsg/config").get();
   const c = s.exists() ? s.val() : {};
   return { live: c.live === true, record: c.record === true, sheetId: c.sheetId || "", auto: c.auto || {}, templates: c.templates || {}, remindDay: remindDayOf(c.remindDay),
-    shipDays: shipDaysOf(c.shipDays), openers: C.listOf(c.openers), closers: C.listOf(c.closers) };
+    shipDays: shipDaysOf(c.shipDays), openers: C.listOf(c.openers), closers: C.listOf(c.closers), ai: c.ai !== false };
 }
 const SHIP_DAYS = ["3-5", "5-7", "7-10"]; // 現貨出貨天數（工作天），客服可以隨時在工作台切換
 const shipDaysOf = (v) => (SHIP_DAYS.indexOf(String(v)) >= 0 ? String(v) : SHIP_DAYS[0]);
@@ -92,7 +112,8 @@ const remindDayOf = (v) => { const n = parseInt(v, 10); return n >= 1 && n <= 7 
 // 舊版頁面存檔時不會帶出貨天數、開頭結尾：沒帶就沿用原本的，不要被清掉
 function cleanConfig(b, before) {
   const out = { live: b.live === true, record: b.record === true, sheetId: "", auto: {}, templates: {}, remindDay: remindDayOf(b.remindDay),
-    shipDays: b.shipDays == null ? before.shipDays : shipDaysOf(b.shipDays), openers: b.openers == null ? before.openers : phrases(b.openers), closers: b.closers == null ? before.closers : phrases(b.closers) };
+    shipDays: b.shipDays == null ? before.shipDays : shipDaysOf(b.shipDays), openers: b.openers == null ? before.openers : phrases(b.openers), closers: b.closers == null ? before.closers : phrases(b.closers),
+    ai: b.ai == null ? before.ai !== false : b.ai !== false }; // AI 把關：預設開；畫面沒有這個開關，舊頁面存檔不會動到它
   const m = String(b.sheetId || "").match(/(?:\/d\/)?([A-Za-z0-9_-]{25,})/);
   if (m) out.sheetId = m[1];
   AUTO_KEYS().forEach((k) => { out.auto[k] = !!((b.auto || {})[k]); });
@@ -126,15 +147,21 @@ async function getThread(convId, limit) {
 // 客人最後連續傳的幾則（中間沒有店家回覆）合起來判斷
 function trailingCustomer(thread) {
   const texts = [], parts = []; let hasImage = false, lastId = "", prev = "";
-  for (const m of thread) { // 由新到舊
-    if (m.note) continue;
-    if (m.byMerchant) { prev = m.text || ""; break; }
+  let older = [];
+  const pub = thread.filter((m) => !m.note);
+  for (let i = 0; i < pub.length; i++) { // 由新到舊
+    const m = pub[i];
+    if (m.byMerchant) { prev = m.text || ""; older = pub.slice(i + 1); break; }
     if (!lastId) lastId = m.id;
     if (m.type === "image") hasImage = true;
     if (m.text) texts.unshift(m.text);
     parts.unshift({ type: m.type, text: m.text || "" });
   }
-  return { text: texts.join("\n"), hasImage, lastId, parts, prev };
+  return { text: texts.join("\n"), hasImage, lastId, parts, prev, history: historyOf(older) };
+}
+// 這次發話之前的最近幾則（由舊到新），給 AI 當前文；只留誰說的和文字
+function historyOf(olderNewestFirst) {
+  return (olderNewestFirst || []).slice(0, 6).reverse().map((m) => ({ who: m.byMerchant ? "客服" : "客人", text: m.text || (m.type === "image" ? "（圖片）" : "") })).filter((m) => m.text);
 }
 const baseOf = (tr) => C.classifyTurn({ parts: tr.parts, prev: tr.prev });
 async function getOrder(orderId) {
@@ -195,8 +222,8 @@ function nowTaipei() {
 // 把一則退貨申請／匯款資料寫進報表。回傳 "added"｜"updated"｜"exists"
 const REC_CATS = ["return_form", "refund_info", "refund_method", "bank_ask"];
 //   note 以「匯款資料」開頭＝帳號對不上：F 欄留空，免得助理照錯的帳號匯款
-async function recordToSheet(cfg, rows, it, text, cat, note) {
-  const p = C.parseReturn(text);
+async function recordToSheet(cfg, rows, it, text, cat, note, labels) {
+  const p = parseForm(text, labels);
   const badBank = /^匯款資料/.test(note || "");
   if (badBank) p.bank = "";
   const orderNumber = String(it.orderNumber || ""), orderId = String(it.orderId || ""), msgId = String(it.msgId || "");
@@ -266,8 +293,8 @@ async function decide(base, it, cfg, lazyRows, st, text, opt) {
   const o = opt || {};
   let bankWhy = "", bankAsk = "";
   if (o.full) {
-    const bankText = cat === "return_form" ? C.parseReturn(text).bank : text; // 退貨申請只看匯款那幾行，商品名稱不算
-    if (cat === "refund_info" || cat === "bank_check" || (cat === "return_form" && base.bank && bankText)) { const bc = C.bankCheck(bankText); if (!bc.ok) { bankWhy = bc.why; bankAsk = bc.ask || ""; } }
+    const bankText = cat === "return_form" ? parseForm(text, o.labels).bank : text; // 退貨申請只看匯款那幾行，商品名稱不算
+    if (cat === "refund_info" || cat === "bank_check" || (cat === "return_form" && (base.bank || o.labels) && bankText)) { const bc = C.bankCheck(bankText); if (!bc.ok) { bankWhy = bc.why; bankAsk = bc.ask || ""; } }
   }
   else { bankWhy = o.bankWhy || ""; bankAsk = o.bankAsk || ""; }
   if (cat === "bank_check" && !bankWhy) cat = o.full ? "refund_info" : "bank_check";
@@ -392,11 +419,19 @@ async function pruneLog() {
   await db().ref("/ordermsg/meta").update({ prunedAt: Date.now() });
 }
 
-// 狀態裡留一份 AI 的判讀（重判規則時沿用之前那一次，不重問 AI）
-function aiOf(ai, st, redo) {
-  if (ai) return ai.err ? { aiErr: ai.err } : Object.assign({ ai: ai.cat, aiSame: !!ai.same }, ai.form && ai.form.same != null ? { aiForm: !!ai.form.same } : {});
-  if (redo && st && st.ai) return Object.assign({ ai: st.ai, aiSame: !!st.aiSame }, st.aiForm != null ? { aiForm: !!st.aiForm } : {});
-  return {};
+// 狀態裡留一份 AI 的判讀（同一則之後沿用）；欄位分法只留標記，不含客人內容
+function aiState(ai, g, aiTry, labels) {
+  if (!ai) return {};
+  if (ai.err) return { aiErr: ai.err, aiTry: aiTry || 0 };
+  return Object.assign({ ai: ai.cat, aiSame: !!g.same }, g.use ? { aiUse: true } : {}, labels ? { aiLines: labels.lines, aiMethod: labels.method || "" } : {});
+}
+// 畫面上給客服看的 AI 說明（從狀態讀回來）
+function aiNoteOf(st) {
+  if (!st) return "";
+  if (st.aiErr) return "AI 還沒判讀，先不自動回";
+  if (!st.ai || st.aiSame !== false) return "";
+  const lb = (CATS[st.ai] || {}).label || st.ai;
+  return st.aiUse ? "規則認不出來，照 AI 判的「" + lb + "」帶入，請確認" : "AI 判成「" + lb + "」，和規則不一樣，請確認";
 }
 
 // ---------- 掃描：判斷新進的客人訊息；開了自動才會送出／登記 ----------
@@ -415,7 +450,9 @@ async function runScan(by) {
     const same = !!(st && st.lastMsgId === lm.id && !settled && !st.manual);
     // 開了自動登記之後，還在待處理、之前沒登記到（或登記失敗）的，補登記一次
     const catchUp = same && cfg.record && !!cfg.sheetId && REC_CATS.indexOf(st.cat) >= 0 && (!st.rec || st.rec === "failed");
-    const redo = (same && st.rv !== RULES_V) || catchUp; // 規則改版後重判，不重複記紀錄
+    // AI 上次沒回應的，隔一輪再問（有次數上限）
+    const aiRetry = cfg.ai && same && !!st.aiErr && (st.aiTry || 0) < MAX_AI_TRY;
+    const redo = (same && st.rv !== RULES_V) || catchUp || aiRetry; // 規則改版後重判，不重複記紀錄
     if (st && st.lastMsgId === lm.id && !redo) continue; // 這一則已經看過
     const ref = db().ref(`/ordermsg/state/${it.id}`);
     const keep = st && st.lastTpl ? { lastTpl: st.lastTpl, lastTplAt: st.lastTplAt || 0 } : {};
@@ -441,10 +478,18 @@ async function runScan(by) {
     const text = (tr && tr.text) || (fromCustomer ? (lm.value || "") : "");
     let base;
     base = tr ? baseOf(tr) : classify({ type: lm.type, text });
-    const p = await decide(base, it, cfg, lazyRows, st, text, { full: true });
-    // AI 也判一次，只記下來比對（新進的訊息才判，一輪有上限）
-    let ai = null;
-    if (!redo && aiLeft > 0 && (text || (tr && tr.hasImage))) { aiLeft--; ai = await aiShadow(tr, text, base.cat); if (ai.err) console.error("ai", ai.err); }
+    const custId0 = (tr && tr.lastId) || lm.id;
+    // AI 把關：有文字的訊息都請 AI 判一次；只有圖片的照規則。同一則判過就沿用，不重問
+    let ai = null, aiTry = 0;
+    if (cfg.ai && norm(text)) {
+      if (st && st.ai && st.custMsgId === custId0) ai = { cat: st.ai, lines: st.aiLines || [], method: st.aiMethod || "", kept: true };
+      else if (aiLeft > 0) { aiLeft--; ai = await aiJudge(tr, text); aiTry = ((st && st.custMsgId === custId0 && st.aiTry) || 0) + (ai.err ? 1 : 0); if (ai.err) console.error("ai", ai.err); }
+      else { ai = { err: "這一輪判讀的則數用完了" }; aiTry = (st && st.custMsgId === custId0 && st.aiTry) || 0; }
+    }
+    const g = gateOf(base, ai);
+    const labels = ai && !ai.err && (g.eff.cat === "return_form" || g.eff.cat === "refund_info") && ai.lines.length ? { lines: ai.lines, method: ai.method } : null;
+    const p = await decide(g.eff, it, cfg, lazyRows, st, text, { full: true, labels });
+    if (g.hold) { p.auto = false; p.why = p.why ? p.why + "；" + g.note : g.note; }
     if (!fromCustomer) p.auto = false; // 上面有內部備註＝客服看過了，只列待處理，不自動回
     if (!fromCustomer && p.done) { // 客人要取消、訂單已取消、客服也留了備註 → 已經處理完
       out.checked--;
@@ -456,7 +501,7 @@ async function runScan(by) {
     const recDone = ["added", "updated", "exists"].indexOf(prevRec) >= 0; // 這一則之前登記過了（排程或客服手動）
     let rec = "";
     if (cfg.record && cfg.sheetId && REC_CATS.indexOf(p.cat) >= 0 && !recDone) {
-      try { rec = await recordToSheet(cfg, await lazyRows(), { orderNumber: it.order_number, orderId: oid, msgId: (tr && tr.lastId) || lm.id }, text, p.cat, p.bankWhy ? "匯款資料請先確認：" + p.bankWhy : ""); if (rec !== "exists") out.recorded++; }
+      try { rec = await recordToSheet(cfg, await lazyRows(), { orderNumber: it.order_number, orderId: oid, msgId: (tr && tr.lastId) || lm.id }, text, p.cat, p.bankWhy ? "匯款資料請先確認：" + p.bankWhy : "", labels); if (rec !== "exists") out.recorded++; }
       catch (e) { rec = "failed"; console.error("record", e.message); }
     }
     let act = p.mode === "skip" ? "skip" : p.mode === "human" ? "human" : "dry";
@@ -474,8 +519,8 @@ async function runScan(by) {
       }
     }
     out[act]++;
-    await ref.set(Object.assign({ lastMsgId: lm.id, custMsgId: (tr && tr.lastId) || lm.id, under: !fromCustomer, msgAt: lm.created_at || "", cat: p.cat, baseCat: base.cat, bank: !!base.bank, bankWhy: p.bankWhy || "", bankAsk: p.bankAsk || "", urgent: !!base.urgent, rv: RULES_V, act, rec: rec || prevRec || "", at: Date.now(), orderNumber: it.order_number || "" }, keep, aiOf(ai, st, redo)));
-    if (!redo || act === "sent" || act === "failed" || (rec && rec !== "exists")) await addLog(Object.assign({ src: "scan", convId: it.id, orderNumber: it.order_number || "", cat: p.cat, act, rec, op, tpl: act === "sent" ? p.tpl : "", msgAt: lm.created_at || "", by: by || "排程", status }, ai && !ai.err ? { ai: ai.cat, aiSame: !!ai.same } : {}, ai && ai.form && ai.form.same != null ? { aiForm: !!ai.form.same } : {}, ai && ai.err ? { aiErr: 1 } : {}));
+    await ref.set(Object.assign({ lastMsgId: lm.id, custMsgId: (tr && tr.lastId) || lm.id, under: !fromCustomer, msgAt: lm.created_at || "", cat: p.cat, baseCat: g.eff.cat, ruleCat: base.cat, bank: !!base.bank, bankWhy: p.bankWhy || "", bankAsk: p.bankAsk || "", urgent: !!base.urgent, rv: RULES_V, act, rec: rec || prevRec || "", at: Date.now(), orderNumber: it.order_number || "" }, keep, aiState(ai, g, aiTry, labels)));
+    if (!redo || act === "sent" || act === "failed" || (rec && rec !== "exists")) await addLog(Object.assign({ src: "scan", convId: it.id, orderNumber: it.order_number || "", cat: p.cat, act, rec, op, tpl: act === "sent" ? p.tpl : "", msgAt: lm.created_at || "", by: by || "排程", status }, ai && !ai.err ? { ai: ai.cat, aiSame: !!g.same, rule: base.cat } : {}, g.use ? { aiUse: 1 } : {}, ai && ai.err ? { aiErr: 1 } : {}));
   }
   // 助理在報表勾了「已退款」→ 通知客人
   if (cfg.sheetId) {
@@ -554,6 +599,8 @@ exports.ordermsg = onRequest(
             if (sub[base.cat]) base = { cat: sub[base.cat], bank: base.bank };
             const p = done ? plan(base.cat, cfg, null) : await decide(base, it, cfg, lazyRows, st0, text, { full, bankWhy: st ? st.bankWhy || "" : "", bankAsk: st ? st.bankAsk || "" : "" });
             if (under) { p.auto = false; if (!p.why) p.why = "上面有內部備註"; }
+            const an = done || !cfg.ai ? "" : aiNoteOf(st);
+            if (an) { p.auto = false; if ((p.why || "").indexOf(an) < 0) p.why = p.why ? p.why + "；" + an : an; }
             // 急件：內容本身急（瑕疵、催促、指定日期、語氣不滿），或等超過 48 小時還沒處理
             o.urgent = !done && p.mode !== "skip" && (!!base.urgent || !!(st && st.urgent) || Date.now() - (Date.parse(lm.created_at || "") || Date.now()) > 48 * 3600000);
             return Object.assign(o, { cat: p.cat, label: p.label, mode: p.mode, why: p.why, auto: p.auto, reply: p.mode === "reply" ? p.text : "", tpl: p.mode === "reply" ? p.tpl : "", op: p.mode === "reply" ? p.op : "" });
@@ -665,9 +712,11 @@ exports.ordermsg = onRequest(
           const base = baseOf(tr);
           const cat = base.cat === "refund_info" || base.cat === "refund_method" ? base.cat : "return_form";
           const rows = await sheetRows(cfg.sheetId);
-          const bankText = cat === "return_form" ? C.parseReturn(tr.text).bank : tr.text;
-          const bc = (cat === "refund_info" || base.bank) && bankText ? C.bankCheck(bankText) : { ok: true };
-          const result = await recordToSheet(cfg, rows, { orderNumber: String(body.orderNumber || ""), orderId: isId(body.orderId) ? String(body.orderId) : id, msgId: tr.lastId }, tr.text, cat, bc.ok ? "" : "匯款資料請先確認：" + bc.why);
+          const st1 = (await db().ref(`/ordermsg/state/${id}`).get()).val() || {};
+          const labels = st1.aiLines && st1.custMsgId === tr.lastId ? { lines: st1.aiLines, method: st1.aiMethod || "" } : null;
+          const bankText = cat === "return_form" ? parseForm(tr.text, labels).bank : tr.text;
+          const bc = (cat === "refund_info" || base.bank || labels) && bankText ? C.bankCheck(bankText) : { ok: true };
+          const result = await recordToSheet(cfg, rows, { orderNumber: String(body.orderNumber || ""), orderId: isId(body.orderId) ? String(body.orderId) : id, msgId: tr.lastId }, tr.text, cat, bc.ok ? "" : "匯款資料請先確認：" + bc.why, labels);
           await db().ref(`/ordermsg/state/${id}`).update({ rec: result, custMsgId: tr.lastId || "" });
           await addLog({ src: "manual", convId: id, orderNumber: String(body.orderNumber || ""), cat, act: "recorded", rec: result, by: user.email, status: 0 });
           return res.json({ ok: true, result });
@@ -719,7 +768,7 @@ exports.ordermsg = onRequest(
           const key = aiKey();
           if (!key) return res.json({ ok: true, rule: rule.cat, err: "沒有設定 AI 金鑰" });
           try {
-            const a = await AI.judge(key, { text, prev });
+            const a = await AI.judge(key, { text, prev, history: Array.isArray(body.history) ? body.history.slice(0, 6).map((m) => ({ who: m && m.who === "客服" ? "客服" : "客人", text: norm(m && m.text).slice(0, 400) })) : [] });
             const pa = AI.parseWithLabels(text, a.lines, a.method), pr = C.parseReturn(text);
             const mk = (x) => x ? { items: maskDigits(x.items), reason: x.reason, method: x.method, bank: maskDigits(x.bank), bankOk: x.bank ? C.bankCheck(x.bank).ok : null } : null;
             return res.json({ ok: true, model: AI.MODEL, rule: rule.cat, ai: a.cat, same: AI.agree(rule.cat, a.cat), lines: a.lines, n: a.n, raw: a.raw, sent: AI.buildUser(text, prev).content, parseRule: mk(pr), parseAI: mk(pa), usage: a.usage });
@@ -738,7 +787,8 @@ exports.ordermsg = onRequest(
               const t = lastCustomerTurn(await getThread(it.id, 30));
               if (!t || (!t.text && !t.hasImage)) return { no, skip: 1 };
               const rule = C.classifyTurn({ parts: t.parts, prev: t.prev });
-              const a = await aiShadow(t, t.text, rule.cat);
+              const a0 = t.text ? await aiJudge(t, t.text) : { err: "只有圖片，不問 AI" };
+              const a = a0.err ? a0 : { cat: a0.cat, same: AI.agree(rule.cat, a0.cat), usage: a0.usage, form: null };
               return Object.assign({ no, at: t.at, rule: rule.cat, text: maskDigits(t.text).replace(/\s+/g, " ").slice(0, 90), img: t.hasImage ? 1 : 0, prev: maskDigits(t.prev).replace(/\s+/g, " ").slice(-50), after: maskDigits(t.after).replace(/\s+/g, " ").slice(0, 50) }, a.err ? { err: a.err } : { ai: a.cat, same: a.same, form: a.form || null, usage: a.usage });
             } catch (e) { return { no, err: String(e.message || e).slice(0, 120) }; }
           }));
