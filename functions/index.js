@@ -14,7 +14,7 @@ const SHOPLINE_TOKEN = defineSecret("SHOPLINE_TOKEN"); // 與官網批次中心�
 const ANTHROPIC_KEY = defineSecret("ANTHROPIC_KEY"); // 與官網批次中心共用；AI 判讀用
 admin.initializeApp();
 
-const VERSION = "2026-12-19a";
+const VERSION = "2026-12-19b";
 const RULES_V = 14; // 判斷規則改版時加一：還沒處理的訊息會用新規則重新判一次
 const SL = "https://open.shopline.io/v1";
 const TOOL = "ordermsg";
@@ -449,7 +449,7 @@ async function runScan(by) {
     const settled = st && ["sent", "handled", "merchant", "recat"].indexOf(st.act) >= 0;
     const same = !!(st && st.lastMsgId === lm.id && !settled && !st.manual);
     // 開了自動登記之後，還在待處理、之前沒登記到（或登記失敗）的，補登記一次
-    const catchUp = same && cfg.record && !!cfg.sheetId && REC_CATS.indexOf(st.cat) >= 0 && (!st.rec || st.rec === "failed");
+    const catchUp = same && cfg.record && !!cfg.sheetId && REC_CATS.indexOf(st.cat) >= 0 && (!st.rec || st.rec === "failed") && !st.aiUse;
     // AI 上次沒回應的，隔一輪再問（有次數上限）
     const aiRetry = cfg.ai && same && !!st.aiErr && (st.aiTry || 0) < MAX_AI_TRY;
     const redo = (same && st.rv !== RULES_V) || catchUp || aiRetry; // 規則改版後重判，不重複記紀錄
@@ -500,7 +500,8 @@ async function runScan(by) {
     const prevRec = st && st.rec && st.custMsgId === custId ? st.rec : "";
     const recDone = ["added", "updated", "exists"].indexOf(prevRec) >= 0; // 這一則之前登記過了（排程或客服手動）
     let rec = "";
-    if (cfg.record && cfg.sheetId && REC_CATS.indexOf(p.cat) >= 0 && !recDone) {
+    // 類別是照 AI 帶入的（規則認不出來）就不自動登記，等客服確認後自己按登記，免得把不是退貨申請的留言寫進報表
+    if (cfg.record && cfg.sheetId && REC_CATS.indexOf(p.cat) >= 0 && !recDone && !g.use) {
       try { rec = await recordToSheet(cfg, await lazyRows(), { orderNumber: it.order_number, orderId: oid, msgId: (tr && tr.lastId) || lm.id }, text, p.cat, p.bankWhy ? "匯款資料請先確認：" + p.bankWhy : "", labels); if (rec !== "exists") out.recorded++; }
       catch (e) { rec = "failed"; console.error("record", e.message); }
     }
