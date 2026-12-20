@@ -81,6 +81,7 @@ svg{flex:none;display:block}
 .seg button:hover{color:var(--ink)}
 .seg button.on{background:var(--ink);color:var(--panel);font-weight:700}
 .seg button:disabled{cursor:default}
+.seg button:disabled:not(.on){opacity:.45}
 .who{color:var(--mute);font-size:12.5px}
 .err{color:var(--red-ink)}
 .empty{color:var(--faint);text-align:center;padding:40px 16px}
@@ -500,6 +501,7 @@ textarea.rmin{padding:9px 12px;line-height:1.7;resize:vertical}
     <div class="phd"><h1>統計</h1><span class="sp"></span><button type="button" class="btn rf">重新整理</button></div>
     <div class="box"><h3>近 7 天進線</h3><div class="bars" id="stBars"></div></div>
     <div class="box tbox"><table><thead><tr><th>類型</th><th class="num">進線</th><th class="num">自動回</th><th class="num">人工回</th><th class="num">平均回覆</th><th class="num">改過範本</th><th class="num">改分類</th></tr></thead><tbody id="stBody"></tbody></table></div>
+    <div class="box tbox"><table><thead><tr><th>近 7 天・開著自動回覆的情境</th><th class="num">則數</th></tr></thead><tbody id="stBlk"></tbody></table></div>
   </div></section>
 
   <!-- 設定：回覆規則圖＋開關與報表 -->
@@ -1104,7 +1106,8 @@ var VVAuth = (function(){
   /* ---------- 統計 ---------- */
   function mins(n){ if (n == null) return ''; return n < 60 ? n + ' 分' : Math.floor(n / 60) + ' 小時 ' + (n % 60) + ' 分'; }
   async function loadStats(){
-    var tb = $('stBody'), bars = $('stBars'); tb.textContent = ''; bars.textContent = '';
+    var tb = $('stBody'), bars = $('stBars'), bk = $('stBlk'); tb.textContent = ''; bars.textContent = ''; bk.textContent = '';
+    function brow(l, n, cls){ var tr = h('tr'); tr.appendChild(h('td', cls || '', l)); tr.appendChild(h('td', 'num', n == null ? '' : String(n))); bk.appendChild(tr); }
     function empty(t, cls){ var tr = h('tr'); var td = h('td', cls || 'empty', t); td.colSpan = 7; tr.appendChild(td); tb.appendChild(tr); }
     try {
       var j = await VVAuth.call('stats'); var days = j.days || [], rows = j.rows || [];
@@ -1116,6 +1119,8 @@ var VVAuth = (function(){
         [r.n, r.auto, r.manual, mins(r.avgMin), r.manual ? r.edited + ' / ' + r.manual : '', r.wrong || ''].forEach(function(v){ tr.appendChild(h('td', 'num', v === 0 ? '0' : String(v == null ? '' : v))); });
         tb.appendChild(tr);
       });
+      brow('已自動回覆', j.autoSent || 0);
+      (j.blocks || []).forEach(function(b){ brow('沒自動回：' + b.label, b.n); });
     } catch (e) { empty(e.message, 'empty err'); }
   }
 
@@ -1125,7 +1130,8 @@ var VVAuth = (function(){
     S.cats = j.cats || {}; S.tpls = j.templates || {}; S.short = j.short || {}; S.groups = j.groups || []; S.cfg = j.config || {}; S.autoKeys = j.autoKeys || []; S.baseCats = j.baseCats || [];
     S.noticeLabels = j.noticeLabels || {}; S.lineTags = j.lineTags || []; S.shipOpts = j.shipDayOptions || []; S.shipDays = (j.config || {}).shipDays || ''; S.sheetUrl = j.sheetUrl || ''; S.hasSheet = !!(j.config || {}).sheetId;
     S.mapDef = j.map || []; S.desc = j.desc || {}; S.scnApi = j.scnApi || 0;
-    S.scn = j.scn || {}; ['custom', 'off', 'names', 'tpl', 'review'].forEach(function(k){ if (!S.scn[k]) S.scn[k] = {}; });
+    S.scn = j.scn || {}; ['custom', 'off', 'names', 'tpl', 'review', 'hand'].forEach(function(k){ if (!S.scn[k]) S.scn[k] = {}; });
+    S.guards = j.guards || [];
   }
   /* 客服自己寫的範本（自訂情境、補在原本轉客服的類別上）：回覆區的範本清單也要有 */
   function ownTpls(){
@@ -1170,7 +1176,7 @@ var VVAuth = (function(){
 
   /* ---------- 回覆規則圖 ---------- */
   var MC = { W: 2030, RH: 46, NH: 36, GG: 22, XR: 940, RW: 150, GW: 148, CW: 250, LW: 380, PW: 408 };
-  var M = { z: 1, tx: 0, ty: 0, H: 400, pos: {}, gl: {}, sel: '', mode: '', stats: {}, fitted: false, drag: null, moved: false, group: 'order', snackT: 0, busy: false, gpos: {}, anchor: null, dirty: false, skipClose: false };
+  var M = { z: 1, tx: 0, ty: 0, H: 400, pos: {}, gl: {}, sel: '', mode: '', stats: {}, gstats: {}, fitted: false, drag: null, moved: false, group: 'order', snackT: 0, busy: false, gpos: {}, anchor: null, dirty: false, skipClose: false };
   var CHIPT = { auto: '自動回覆', ready: '待確認', todo: '待回覆', skip: '免回覆' };
   var SVGNS = 'http://www.w3.org/2000/svg';
   function tplKeysOf(k){ return k === 'refund_notice' ? ['refund_bank', 'refund_card', 'refund_credit'] : S.noticeLabels[k] ? [k] : (S.cats[k] && S.cats[k].tpl && S.tpls[S.cats[k].tpl]) ? [S.cats[k].tpl] : []; }
@@ -1181,16 +1187,24 @@ var VVAuth = (function(){
     var own = cu ? String(cu.tpl || '') : canOwn ? String(S.scn.tpl[k] || '') : '';
     var has = canOwn ? !!own.trim() : keys.some(function(t){ return !!String(T[t] || '').trim(); });
     var st = canOwn ? (has ? 'ready' : 'todo') : c.mode === 'skip' ? 'skip' : keys.length && has ? (((S.cfg || {}).auto || {})[k] ? 'auto' : 'ready') : 'todo';
+    var canMode = S.scnApi >= 3 && !notice && has && st !== 'skip', hand = canMode && !!S.scn.hand[k]; // 有回覆可用的情境才有處理方式可選
+    if (hand) st = 'todo';
     return { k: k, custom: !!cu, notice: notice, name: cu ? cu.name : notice ? S.noticeLabels[k] : (c.label || k), trig: cu ? cu.trig : (S.desc[k] || ''), keys: keys, own: own, canOwn: canOwn, has: has, st: st,
-      rep: !has ? '' : canOwn ? '自訂範本' : k === 'refund_notice' ? '依退款方式通知' : (S.short[keys[0]] || ''), cnt: M.stats[k] || 0, review: S.scn.review[k] || null,
-      canAuto: !canOwn && keys.length > 0 && S.autoKeys.indexOf(k) >= 0, canDel: k !== 'other' };
+      rep: !has || hand ? '' : canOwn ? '自訂範本' : k === 'refund_notice' ? '依退款方式通知' : (S.short[keys[0]] || ''), cnt: M.stats[k] || 0, review: S.scn.review[k] || null,
+      canAuto: !canOwn && keys.length > 0 && S.autoKeys.indexOf(k) >= 0, canDel: k !== 'other', canMode: canMode, hand: hand };
+  }
+  /* 「一律轉人工」那一支的節點：符合就不自動回覆。sw＝管理者可以關 */
+  function guardInfo(k){
+    var g = null; (S.guards || []).forEach(function(x){ if (x.key === k) g = x; }); if (!g) return null;
+    var on = g.on !== false;
+    return { k: k, guard: true, name: g.label, trig: g.desc, sw: !!g.sw, on: on, st: on ? 'todo' : 'skip', chip: on ? '轉人工' : '已關閉', rep: '', cnt: k === 'g_multi' ? (M.stats.multi || 0) : (M.gstats[k] || 0), review: S.scn.review[k] || null };
   }
   function mapGroups(){
     var cu = S.scn.custom, ids = Object.keys(cu).sort(function(a, b){ return (cu[a].createdAt || cu[a].at || 0) - (cu[b].createdAt || cu[b].at || 0); });
     return S.mapDef.map(function(g){
       var ks = g.cats.concat(ids.filter(function(id){ return cu[id].group === g.key; })).filter(function(k){ return !S.scn.off[k]; });
       return { id: g.key, label: g.label, right: g.side === 'R', fixed: !!g.fixed, cats: ks.map(scnInfo) };
-    });
+    }).concat((S.guards || []).length ? [{ id: 'guard', label: '一律轉人工', right: false, fixed: true, guard: true, cats: S.guards.map(function(g){ return guardInfo(g.key); }) }] : []);
   }
   function applyXf(){
     $('mapWorld').style.transform = 'translate(' + M.tx + 'px,' + M.ty + 'px) scale(' + M.z + ')';
@@ -1235,7 +1249,7 @@ var VVAuth = (function(){
       var y = (H - sideH(side)) / 2;
       side.forEach(function(g){
         var gh = Math.max(g.cats.length, 1) * MC.RH, gy = y + gh / 2, gx = right ? MC.XR + MC.RW + 70 : MC.XR - 70 - MC.GW;
-        if (g.fixed) notices += g.cats.length; else total += g.cats.length;
+        if (g.guard) { /* 不算在訊息類別裡 */ } else if (g.fixed) notices += g.cats.length; else total += g.cats.length;
         edge(right ? MC.XR + MC.RW : MC.XR, H / 2, right ? gx : gx + MC.GW, gy, 'e-line', 2);
         var ge = h('div', 'rmg' + (right ? '' : ' l')); ge.style.left = gx + 'px'; ge.style.top = (gy - 20) + 'px'; M.gpos[g.id] = { x: gx, y: gy - 20 };
         var gt = h('span'); gt.appendChild(h('b', '', g.label)); gt.appendChild(h('i', '', String(g.cats.length))); ge.appendChild(gt);
@@ -1245,7 +1259,7 @@ var VVAuth = (function(){
           var cy = y + i * MC.RH + MC.RH / 2, cx = right ? gx + MC.GW + 56 : gx - 56 - MC.CW;
           edge(right ? gx + MC.GW : gx, gy, right ? cx : cx + MC.CW, cy, 'e-' + c.st, 1.5);
           var b = h('button', 'rmn'); b.type = 'button'; b.dataset.k = c.k; b.style.left = cx + 'px'; b.style.top = (cy - MC.NH / 2) + 'px';
-          b.appendChild(h('span', 'rml rs-' + c.st, CHIPT[c.st])); b.appendChild(h('span', 'nm', c.name));
+          b.appendChild(h('span', 'rml rs-' + c.st, c.chip || CHIPT[c.st])); b.appendChild(h('span', 'nm', c.name));
           if (c.custom) b.appendChild(h('span', 'rmtag', '自訂'));
           if (c.review) { var rv = hi('span', 'rv ' + (c.review.s === 'ok' ? 'ok' : 'fix'), c.review.s === 'ok' ? 'check' : 'alert', null, 16); rv.setAttribute('aria-label', c.review.s === 'ok' ? '客服確認沒問題' : '客服標記要調整'); rv.setAttribute('role', 'img'); b.appendChild(rv); }
           b.appendChild(h('span', 'ct', String(c.cnt)));
@@ -1270,6 +1284,7 @@ var VVAuth = (function(){
       var rs = await Promise.all([VVAuth.call('config'), VVAuth.call('stats').catch(function(){ return null; })]);
       applyConfig(rs[0]);
       if (S.scnApi < 2) { wait.hidden = false; wait.textContent = '後端更新中，請幾分鐘後重新整理'; return; }
+      if (rs[1]) { M.gstats = {}; (rs[1].blocks || []).forEach(function(b){ M.gstats[b.key] = b.n || 0; }); }
       if (rs[1]) { M.stats = {}; (rs[1].rows || []).forEach(function(r){ M.stats[r.cat] = S.noticeLabels[r.cat] ? (r.auto || 0) + (r.manual || 0) : (r.n || 0); }); }
       wait.hidden = true; renderMap();
       if (M.sel && !$('mapPanel').hidden && M.mode === 'view') { if (M.pos[M.sel]) openView(M.sel); else closePanel(); }
@@ -1292,9 +1307,9 @@ var VVAuth = (function(){
     Promise.resolve().then(placePanel);
     return p;
   }
-  function panelHead(p, title, st){
+  function panelHead(p, title, st, chip){
     var hd = h('div', 'rmph');
-    if (st) hd.appendChild(h('span', 'rml rs-' + st, CHIPT[st]));
+    if (st) hd.appendChild(h('span', 'rml rs-' + st, chip || CHIPT[st]));
     hd.appendChild(h('b', '', title));
     var x = hi('button', 'ib', 'x', null, 16); x.setAttribute('aria-label', '關閉'); x.addEventListener('click', closePanel); hd.appendChild(x);
     p.appendChild(hd);
@@ -1311,14 +1326,73 @@ var VVAuth = (function(){
   }
   function fmtBy(r){ return (r.by || '').split('@')[0] + '　' + fmt(r.at); }
 
+  /* 客服確認這個情境（或轉人工條件）的邏輯：沒問題／要調整＋備註 */
+  function reviewBlock(p, k, rv, reopen){
+    var vr = h('div', 'rmrow rmauto'); vr.appendChild(h('span', '', '客服確認'));
+    var seg = h('div', 'seg'), bOk = h('button', rv && rv.s === 'ok' ? 'on' : '', '沒問題'), bFix = h('button', rv && rv.s === 'fix' ? 'on' : '', '要調整'); bOk.type = 'button'; bFix.type = 'button'; seg.appendChild(bOk); seg.appendChild(bFix); vr.appendChild(seg); p.appendChild(vr);
+    var nb = h('div', 'rmnote'); nb.hidden = true;
+    var nt = tarea('要調整的地方', rv && rv.s === 'fix' ? rv.note : '', 2, '哪裡要調整'); nt.maxLength = 300; nb.appendChild(nt);
+    var nf = h('div', 'rmfoot'); var ns = h('button', 'btn pri', '儲存'); ns.type = 'button'; nf.appendChild(ns); nb.appendChild(nf); p.appendChild(nb);
+    var setReview = async function(s, note){
+      [bOk, bFix, ns].forEach(function(x){ x.disabled = true; });
+      try { var j = await VVAuth.call('scnReview', { key: k, s: s, note: note }); if (j.review) S.scn.review[k] = j.review; else delete S.scn.review[k]; renderMap(); }
+      catch (e) { toast(e.message, true); }
+      reopen(k);
+    };
+    if (rv) {
+      if (rv.s === 'fix' && rv.note) p.appendChild(h('div', 'rmtpl note', rv.note));
+      var meta = h('div', 'rmmeta'); meta.appendChild(h('span', 'who', fmtBy(rv))); var clr = h('button', 'lnk', '清除'); clr.type = 'button'; meta.appendChild(clr); p.appendChild(meta);
+      clr.addEventListener('click', function(){ setReview('', ''); });
+    }
+    bOk.addEventListener('click', function(){ if (rv && rv.s === 'ok') return; setReview('ok', ''); });
+    bFix.addEventListener('click', function(){ nb.hidden = false; growTa(nt, 0, 320); nt.focus(); });
+    ns.addEventListener('click', function(){ setReview('fix', nt.value); });
+  }
+  /* 「一律轉人工」的條件卡：說明、開關（管理者，關掉要再按一次確認）、客服確認 */
+  function openGuard(k){
+    var c = guardInfo(k); if (!c || !M.pos[k]) { closePanel(); return; }
+    var isAdmin = !!(S.me && S.me.admin);
+    var p = panelStart('轉人工條件', k, { k: k }); M.mode = 'view';
+    panelHead(p, c.name, c.st, c.chip);
+    prow(p, '分類', '一律轉人工'); prow(p, '近 7 天', c.cnt + ' 則'); prow(p, '狀況', c.trig); prow(p, '處理', k === 'g_multi' ? '由客服回覆' : '不自動回覆，交給客服確認');
+    if (c.sw) {
+      var ar = h('div', 'rmrow rmauto'); ar.appendChild(h('span', '', '啟用'));
+      var lb = h('label', 'sw'), cb = h('input'); cb.type = 'checkbox'; cb.checked = c.on; cb.disabled = !isAdmin; cb.setAttribute('aria-label', '啟用這個條件'); lb.appendChild(cb); lb.appendChild(h('i')); ar.appendChild(lb); p.appendChild(ar);
+      var ac = h('div', 'rmfoot'); ac.hidden = true;
+      var ay = h('button', 'btn warn', '確認關閉'); ay.type = 'button'; var an = h('button', 'btn', '取消'); an.type = 'button'; ac.appendChild(ay); ac.appendChild(an); p.appendChild(ac);
+      var setOn = async function(on){ cb.disabled = true; ay.disabled = true; try { await scnCall('scnGuard', { key: k, on: on }); toast(on ? '已啟用' : '已關閉'); } catch (e) { toast(e.message, true); } openGuard(k); };
+      cb.addEventListener('change', function(){ if (!cb.checked) { cb.checked = true; ac.hidden = false; ay.focus(); } else setOn(true); });
+      ay.addEventListener('click', function(){ setOn(false); }); an.addEventListener('click', function(){ ac.hidden = true; cb.focus(); });
+    }
+    reviewBlock(p, k, c.review, openGuard);
+  }
+
   function openView(k, show){
+    if (guardInfo(k)) { openGuard(k); return; }
     if (S.scn.off[k] || !M.pos[k]) { closePanel(); return; }
     var c = scnInfo(k), isAdmin = !!(S.me && S.me.admin), T = (S.cfg || {}).templates || {};
     var p = panelStart('情境設定', k, { k: k }); M.mode = 'view';
     panelHead(p, c.name, c.st);
     prow(p, '分類', M.gl[k] || ''); prow(p, '近 7 天', c.cnt + ' 則'); prow(p, '觸發', c.trig);
     if (c.rep) prow(p, '回覆範本', c.rep);
-    if (c.canAuto) {
+    if (c.canMode) {
+      /* 處理方式：自動回覆（管理者才能開，要再按一次確認）｜待確認｜轉人工 */
+      var cur = c.hand ? 'hand' : c.st === 'auto' ? 'auto' : 'ready';
+      var mr = h('div', 'rmrow rmauto'); mr.appendChild(h('span', '', '處理方式'));
+      var sg = h('div', 'seg'), mb = [];
+      (c.canAuto ? [['auto', '自動回覆']] : []).concat([['ready', '待確認'], ['hand', '轉人工']]).forEach(function(o){
+        var b = h('button', o[0] === cur ? 'on' : '', o[1]); b.type = 'button'; b.setAttribute('aria-pressed', o[0] === cur ? 'true' : 'false'); if (o[0] === 'auto' && !isAdmin) b.disabled = true;
+        b.addEventListener('click', function(){ if (o[0] === cur) return; if (o[0] === 'auto') { mc.hidden = false; my.focus(); } else setMode(o[0]); });
+        sg.appendChild(b); mb.push(b);
+      });
+      mr.appendChild(sg); p.appendChild(mr);
+      var mc = h('div', 'rmfoot'); mc.hidden = true;
+      var my = h('button', 'btn pri', '確認開啟自動回覆'); my.type = 'button'; var mn = h('button', 'btn', '取消'); mn.type = 'button'; mc.appendChild(my); mc.appendChild(mn); p.appendChild(mc);
+      var MT = { auto: '已開啟自動回覆', ready: '已改成待確認', hand: '已改成轉人工' };
+      var setMode = async function(m){ mb.concat([my, mn]).forEach(function(x){ x.disabled = true; }); try { await scnCall('scnMode', { key: k, mode: m }); toast(MT[m]); } catch (e) { toast(e.message, true); } openView(k); };
+      my.addEventListener('click', function(){ setMode('auto'); }); mn.addEventListener('click', function(){ mc.hidden = true; mb[0].focus(); });
+    }
+    else if (c.canAuto) {
       var ar = h('div', 'rmrow rmauto'); ar.appendChild(h('span', '', '自動回覆'));
       var lb = h('label', 'sw'), cb = h('input'); cb.type = 'checkbox'; cb.checked = c.st === 'auto'; cb.disabled = !isAdmin; cb.setAttribute('aria-label', '自動回覆'); lb.appendChild(cb); lb.appendChild(h('i')); ar.appendChild(lb); p.appendChild(ar);
       var ac = h('div', 'rmfoot'); ac.hidden = true;
@@ -1329,26 +1403,7 @@ var VVAuth = (function(){
     }
     if (c.canOwn) { if (c.has) p.appendChild(h('div', 'rmtpl', c.own)); }
     else c.keys.forEach(function(t){ var text = String(T[t] || ''); if (!text.trim()) return; if (c.keys.length > 1) p.appendChild(h('span', 'rmlbl', S.short[t] || t)); p.appendChild(h('div', 'rmtpl', text)); });
-    /* 客服確認 */
-    var rv = c.review, vr = h('div', 'rmrow rmauto'); vr.appendChild(h('span', '', '客服確認'));
-    var seg = h('div', 'seg'), bOk = h('button', rv && rv.s === 'ok' ? 'on' : '', '沒問題'), bFix = h('button', rv && rv.s === 'fix' ? 'on' : '', '要調整'); bOk.type = 'button'; bFix.type = 'button'; seg.appendChild(bOk); seg.appendChild(bFix); vr.appendChild(seg); p.appendChild(vr);
-    var nb = h('div', 'rmnote'); nb.hidden = true;
-    var nt = tarea('要調整的地方', rv && rv.s === 'fix' ? rv.note : '', 2, '哪裡要調整'); nt.maxLength = 300; nb.appendChild(nt);
-    var nf = h('div', 'rmfoot'); var ns = h('button', 'btn pri', '儲存'); ns.type = 'button'; nf.appendChild(ns); nb.appendChild(nf); p.appendChild(nb);
-    if (rv) {
-      if (rv.s === 'fix' && rv.note) p.appendChild(h('div', 'rmtpl note', rv.note));
-      var meta = h('div', 'rmmeta'); meta.appendChild(h('span', 'who', fmtBy(rv))); var clr = h('button', 'lnk', '清除'); clr.type = 'button'; meta.appendChild(clr); p.appendChild(meta);
-      clr.addEventListener('click', function(){ setReview('', ''); });
-    }
-    var setReview = async function(s, note){
-      [bOk, bFix, ns].forEach(function(x){ x.disabled = true; });
-      try { var j = await VVAuth.call('scnReview', { key: k, s: s, note: note }); if (j.review) S.scn.review[k] = j.review; else delete S.scn.review[k]; renderMap(); }
-      catch (e) { toast(e.message, true); }
-      openView(k);
-    };
-    bOk.addEventListener('click', function(){ if (rv && rv.s === 'ok') return; setReview('ok', ''); });
-    bFix.addEventListener('click', function(){ nb.hidden = false; growTa(nt, 0, 320); nt.focus(); });
-    ns.addEventListener('click', function(){ setReview('fix', nt.value); });
+    reviewBlock(p, k, c.review, openView);
     /* 編輯、刪除（刪除要再按一次） */
     var ft = h('div', 'rmfoot'); var eb = hi('button', 'btn pri', 'edit', '編輯', 15); ft.appendChild(eb); ft.appendChild(h('span', 'sp'));
     eb.addEventListener('click', function(){ openEdit(k); });
@@ -1499,8 +1554,9 @@ var VVAuth = (function(){
   })();
 
   /* ---------- 紀錄 ---------- */
-  var ACT = { shipdays: '改出貨天數', recat: '改分類', sent: '已送出', failed: '送出失敗', dry: '試跑', human: '轉人工', skip: '免回覆', handled: '標記已處理', recorded: '登記報表', config: '改設定', 'config-live': '開啟自動發送', 'scn-add': '新增情境', 'scn-save': '修改情境', 'scn-off': '刪除情境', 'scn-on': '還原情境', 'scn-auto-on': '開啟自動回覆', 'scn-auto-off': '關閉自動回覆' };
-  var ACTC = { sent: 'ok', failed: 'bad', dry: 'blue', human: 'warn', recorded: 'ok', 'config-live': 'bad', 'scn-auto-on': 'bad' };
+  var ACT = { shipdays: '改出貨天數', recat: '改分類', sent: '已送出', failed: '送出失敗', dry: '試跑', human: '轉人工', skip: '免回覆', handled: '標記已處理', recorded: '登記報表', config: '改設定', 'config-live': '開啟自動發送', 'scn-add': '新增情境', 'scn-save': '修改情境', 'scn-off': '刪除情境', 'scn-on': '還原情境', 'scn-auto-on': '開啟自動回覆', 'scn-auto-off': '關閉自動回覆', 'scn-mode': '改處理方式', 'guard-on': '啟用轉人工條件', 'guard-off': '關閉轉人工條件' };
+  var MODE_T = { auto: '自動回覆', ready: '待確認', hand: '轉人工' };
+  var ACTC = { sent: 'ok', failed: 'bad', dry: 'blue', human: 'warn', recorded: 'ok', 'config-live': 'bad', 'scn-auto-on': 'bad', 'guard-off': 'bad' };
   function renderLog(){
     var fb = $('logF'); fb.textContent = '';
     [['', '全部'], ['sent', '已送出'], ['dry', '試跑'], ['human', '轉人工'], ['recorded', '登記報表'], ['failed', '失敗']].forEach(function(f){ var b = h('button', S.logF === f[0] ? 'on' : '', f[1]); b.type = 'button'; b.addEventListener('click', function(){ S.logF = f[0]; renderLog(); }); fb.appendChild(b); });
@@ -1509,8 +1565,8 @@ var VVAuth = (function(){
     if (!rows.length) { var tr0 = h('tr'); var td0 = h('td', 'empty', '沒有紀錄'); td0.colSpan = 6; tr0.appendChild(td0); tb.appendChild(tr0); }
     rows.forEach(function(r){
       var tr = h('tr'); tr.appendChild(h('td', 'nw', fmt(r.at))); tr.appendChild(h('td', 'nw', r.orderNumber || ''));
-      var lk = r.cat || r.key || ''; tr.appendChild(h('td', '', S.noticeLabels[lk] || (S.cats[lk] || {}).label || lk));
-      var a = h('td', 'nw'); a.appendChild(h('span', 'pill ' + (ACTC[r.act] || ''), (ACT[r.act] || r.act || '') + (r.op === 'cancel' ? (r.act === 'sent' ? '・已取消訂單' : '・取消訂單') : '') + (r.act === 'failed' && r.status ? ' ' + r.status : '') + (r.act === 'shipdays' && r.to ? ' ' + r.to : ''))); tr.appendChild(a);
+      var lk = r.cat || r.key || ''; tr.appendChild(h('td', '', S.noticeLabels[lk] || (S.cats[lk] || {}).label || (guardInfo(lk) || {}).name || lk));
+      var a = h('td', 'nw'); a.appendChild(h('span', 'pill ' + (ACTC[r.act] || ''), (ACT[r.act] || r.act || '') + (r.op === 'cancel' ? (r.act === 'sent' ? '・已取消訂單' : '・取消訂單') : '') + (r.act === 'failed' && r.status ? ' ' + r.status : '') + (r.act === 'shipdays' && r.to ? ' ' + r.to : '') + (r.act === 'scn-mode' && MODE_T[r.to] ? '・' + MODE_T[r.to] : ''))); tr.appendChild(a);
       tr.appendChild(h('td', 'nw', r.rec === 'added' ? '新增' : r.rec === 'updated' ? '補上匯款資料' : r.rec === 'exists' ? '已有' : r.rec === 'failed' ? '失敗' : r.rec === 'skipped' ? '帳號對不上未登記' : ''));
       tr.appendChild(h('td', 'nw', r.by || '')); tb.appendChild(tr);
     });
