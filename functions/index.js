@@ -15,8 +15,8 @@ const SHOPLINE_TOKEN = defineSecret("SHOPLINE_TOKEN"); // 與官網批次中心�
 const ANTHROPIC_KEY = defineSecret("ANTHROPIC_KEY"); // 與官網批次中心共用；AI 判讀用
 admin.initializeApp();
 
-const VERSION = "2026-12-20b";
-const RULES_V = 16; // 判斷規則改版時加一：還沒處理的訊息會用新規則重新判一次
+const VERSION = "2026-12-20c";
+const RULES_V = 17; // 判斷規則改版時加一：還沒處理的訊息會用新規則重新判一次
 const SL = "https://open.shopline.io/v1";
 const TOOL = "ordermsg";
 const MAX_AUTO_PER_SCAN = 20;
@@ -357,9 +357,12 @@ async function decide(base, it, cfg, lazyRows, st, text, opt) {
   // 退貨申請：沒寫退款方式的，回覆第一句要先提醒（範本用 [未填退款方式]／[已填退款方式] 開頭的行）
   let noMethod = false;
   if (cat === "return_form") {
-    noMethod = o.full ? !formMethod(text, o.labels) : !!o.noMethod;
+    noMethod = o.full ? !formMethod(text, o.labels) && !base.bank : !!o.noMethod; // 直接給了匯款帳戶，就是要匯款，不用再提醒補退款方式
     vars = Object.assign({}, vars, { "退款方式狀態": noMethod ? "未填退款方式" : "已填退款方式" });
     if (noMethod && !why) why = "客人沒寫退款方式，回覆第一句已加上提醒";
+  }
+  if (cat === "exchange" && base.swap) { // 「可以換小一號嗎」：訂單還沒出貨是改單（回無法修改訂單），已經出貨或收到才是換貨
+    try { const od = await getOrder(oid); if (od && od.status && ["completed", "cancelled", "removed"].indexOf(od.status) < 0 && ((od.order_delivery || {}).status || "") === "pending") cat = "modify"; } catch (e) { /* 讀不到訂單就照換貨，給客服看 */ }
   }
   if (cat === "thanks" && ((st && st.thanked) || !norm((cfg.templates || {}).thanks))) cat = "closing"; // 同一張訂單道謝只回一次；沒設定範本就照舊不用回
   if (cat === "ship_time" || cat === "ship_preorder") { const sh = await shipOf(oid); cat = sh.cat; vars = sh.vars || null; why = sh.why || ""; }
@@ -556,7 +559,8 @@ async function runScan(by) {
     const recDone = ["added", "updated", "exists"].indexOf(prevRec) >= 0; // 這一則之前登記過了（排程或客服手動）
     let rec = "";
     // 類別是照 AI 帶入的（規則認不出來）就不自動登記，等客服確認後自己按登記，免得把不是退貨申請的留言寫進報表
-    if (cfg.record && cfg.sheetId && REC_CATS.indexOf(p.cat) >= 0 && !recDone && !g.use) {
+    if (cfg.record && cfg.sheetId && REC_CATS.indexOf(p.cat) >= 0 && !recDone && !g.use && base.loose && !g.same) rec = "held"; // 不是照表格填的退貨申請，AI 沒有一樣的判斷：先不登記，客服確認後自己按登記
+    else if (cfg.record && cfg.sheetId && REC_CATS.indexOf(p.cat) >= 0 && !recDone && !g.use) {
       try { rec = await recordToSheet(cfg, await lazyRows(), { orderNumber: it.order_number, orderId: oid, msgId: (tr && tr.lastId) || lm.id }, text, p.cat, p.bankWhy ? "匯款資料請先確認：" + p.bankWhy : "", labels); if (rec !== "exists") out.recorded++; }
       catch (e) { rec = "failed"; console.error("record", e.message); }
     }

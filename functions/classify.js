@@ -130,6 +130,20 @@ function hasQuestion(t) {
   return /[?？]|嗎|呢|什麼時候|何時|多久|幾天|可以.*(?:嗎|麼)|能不能|怎麼|如何|是否/.test(t);
 }
 
+// 只寫銀行名稱（含簡稱）、沒有「銀行」兩個字的匯款資料，例：「中國信託 822 帳號」。
+// 名稱後面要緊接著帳號（前面可以有三碼銀行代碼）；電話、訂單編號那種數字不算，免得「新光三越 0912…」「樂天…訂單 2026…」被當成帳戶
+let bankNameRe_ = null;
+function bankByName(t) {
+  if (!bankNameRe_) bankNameRe_ = new RegExp("(?:" + [].concat(...Object.keys(BANKS).map((k) => BANKS[k])).map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") + ")[^\\d]{0,8}(?:(\\d{3})\\D{1,3})?(\\d(?:[ -]?\\d){7,15})(?!\\d)", "i");
+  const m = bankNameRe_.exec(t); if (!m) return false;
+  const d = m[2].replace(/\D/g, "");
+  if (m[1] && BANKS[m[1]]) return d.length >= 8 && d.length <= 16;
+  return d.length <= 16 && (d.length >= 11 || (d.length === 10 && d[0] !== "0"));
+}
+const RETURN_ITEM = /裙|褲|洋裝|上衣|外套|襯衫|背心|T恤|衛衣|帽T|大學T|針織|毛衣|內衣|內褲|靴|鞋|包包|帽子|襪|套裝|兩件式|連身|罩衫|西裝|大衣|羽絨|牛仔/i;
+const RETURN_QTY = /\d\s*件|[一二兩三四五]\s*件|[xX*＊]\s*\d|[+＋、,，\/].{0,12}(?:裙|褲|洋裝|上衣|外套|襯衫|背心|靴|鞋|兩件式)/;
+const RETURN_WHY = /尺寸不合|太大|太小|太長|太短|不合身|不合適|不適合|重複|買錯|訂錯|下錯|不喜歡|色差|購物金|退刷|匯款/;
+
 function classify(msg) {
   const type = (msg && msg.type) || "text";
   const t = norm(msg && msg.text);
@@ -137,13 +151,21 @@ function classify(msg) {
   if (!t) return { cat: "other" };
 
   const longDigits = /\d(?:[ -]?\d){7,}/.test(t);
-  const bank = longDigits && /銀行|郵局|戶名|代碼|匯入|匯款|轉帳/.test(t);
+  const bank = longDigits && (/銀行|郵局|戶名|代碼|匯入|匯款|轉帳/.test(t) || bankByName(t));
   const mentionsReturn = /退貨|想退|要退/.test(t) && !/退款了|退刷了|入帳/.test(t);
 
   // 1) 退貨申請：客人已經列出品項、數量、原因（可能同時附匯款資料）
   if (mentionsReturn && /款式名稱|品項|數量\s*[:：]|原因\s*[:：]|退貨原因/.test(t)) return { cat: "return_form", bank };
   // 客人照申請表回填時常常沒寫「退貨」兩個字
   if (/款式名稱/.test(t) && /數量|原因/.test(t)) return { cat: "return_form", bank };
+
+  // 1b) 沒照申請表寫，但直接說要退、又給了匯款帳戶 → 也是退貨申請
+  //     loose：不是照表格填的，要 AI 也判成退貨申請才自動登記報表
+  const wantReturn = /(?:想|要|需要|幫我|申請|辦理)退(?!款|刷|費|回|到|至|給|還)/.test(t);
+  const sentBack = /包裹|寄回|寄出|寄件|單號|收據|已寄|寄了/.test(t);
+  if (wantReturn && bank && !sentBack) return { cat: "return_form", bank: true, loose: true };
+  // 1c) 直接說要退哪幾件，也講了原因或退款方式（不是在問能不能退、怎麼退）
+  if (wantReturn && !sentBack && !hasQuestion(t) && RETURN_ITEM.test(t) && RETURN_QTY.test(t) && RETURN_WHY.test(t)) return { cat: "return_form", bank, loose: true };
 
   // 2) 只給匯款資料
   if (bank) return { cat: "refund_info", bank: true };
@@ -177,7 +199,9 @@ function classify(msg) {
   if (!cancelNeg && /取消/.test(t)) return { cat: cancelPart ? "cancel_part" : "cancel" };
 
   // 7) 併單、改單
-  if (/併單|合併訂單|訂單.*合併|合併.*訂單|修改訂單|更改訂單|改(?:成|為)?.{0,6}(?:地址|門市|尺寸|顏色|收件|超商|付款|宅配|店到店|取貨|鞋號|號碼)|顏色.{0,4}(?:可以|能).{0,2}改|(?:地址|門市|尺寸|顏色|收件|超商|付款).{0,6}(?:改成|改為|更改|換成|改一下)|換.{0,4}(?:門市|地址|超商|尺寸|顏色|大一號|小一號)/.test(t)) return { cat: "modify" };
+  if (/併單|合併訂單|訂單.*合併|合併.*訂單|修改訂單|更改訂單|改(?:成|為)?.{0,6}(?:地址|門市|尺寸|顏色|收件|超商|付款|宅配|店到店|取貨|鞋號|號碼)|顏色.{0,4}(?:可以|能).{0,2}改|(?:地址|門市|尺寸|顏色|收件|超商|付款).{0,6}(?:改成|改為|更改|換成|改一下)|換.{0,4}(?:門市|地址|超商)/.test(t)) return { cat: "modify" };
+  // 「可以換小一號嗎」：收到貨之後是換貨，還沒出貨才是改單 → 先當換貨，後面讀到訂單還沒出貨再改回併單改單（swap）
+  if (/換.{0,4}(?:尺寸|顏色|大一號|小一號|[大小]\s*[一1]?\s*[號碼])/.test(t)) return { cat: "exchange", swap: true };
 
   // 8) 出貨、到貨時間
   if (/出貨|寄出|到貨|配送|什麼時候.*(?:到|寄|收)|何時.*(?:到|寄|收)|幾天.*(?:到|寄|收)|多久.*(?:到|寄|收)/.test(t)) {
@@ -200,6 +224,8 @@ function classify(msg) {
   if (/加急|急需|急著|趕著|來得及|(?:\d+\s*[\/月]\s*\d+|幾號|[週周]\S|星期\S|禮拜\S).{0,4}(?:前|之前|以前).{0,8}(?:到|收到|抵達|寄|出)/.test(t)) return { cat: "deadline" };
   if (/尺寸|尺碼|版型|偏大|偏小|會透|材質|彈性|身高|體重|腰圍|胸圍|臀圍|幾號|下水|洗滌|縮水|掉色|怎麼穿|怎麼洗/.test(t)) return { cat: "size_q" };
   if (/會員|帳號|登入|VIP|等級|生日禮/.test(t)) return { cat: "member" };
+  // 在門市買東西、店員怎麼了：不是要改收件資料
+  if (/(?:去|到|在|於).{0,6}門市.{0,10}(?:買|購|消費|試穿|逛)|門市.{0,6}(?:購買|買的|買了|消費|店員|人員|小姐)|店員|實體店/.test(t)) return { cat: "other" };
   if (/門市|地址|電話|手機|收件人|店號|店名/.test(t)) return { cat: "address" };
   if (/包裹|物流|貨態|黑貓|新竹貨運|順豐|DHL|海關|關稅|簡訊/.test(t)) return { cat: "ship_other" };
   if (/進度|還沒回|沒回|不回|都沒|等很久|有人嗎|在嗎|[?？]{2,}/.test(t)) return { cat: "urge" };

@@ -106,7 +106,7 @@ assert.strictEqual(sheetRow(["t", "N", "x", "y", "退刷", "", 294, true, 46372]
 assert.strictEqual(sheetRow(["t", "N", "x", "y", "退刷", "", 294, true, "12/16"], 2).refundDate, "12/16");
 assert.strictEqual(sheetRow(["t", "N", "x", "y", "退刷", "", 294, true, ""], 2).refundDate, "");
 [["收到商品有瑕疵", "defect"], ["收到的外套拉鍊是壞的 可以換一件新的嗎", "defect"], ["衣服有破洞", "defect"], ["少寄一件上衣", "defect"], ["有瑕疵想退貨 流程怎麼走", "defect"],
- ["可以幫我把尺寸改成XL嗎", "modify"], ["想換尺寸可以嗎", "modify"], ["收到 謝謝", "thanks"], ["好的 謝謝", "thanks"], ["收到了 但少一件", "defect"],
+ ["可以幫我把尺寸改成XL嗎", "modify"], ["想換尺寸可以嗎", "exchange"], ["收到 謝謝", "thanks"], ["好的 謝謝", "thanks"], ["收到了 但少一件", "defect"],
  ["請問這款外套白色還有貨嗎", "product"], ["請問什麼時候會出貨呢", "ship_time"]].forEach(([t, want]) => assert.strictEqual(classify({ type: "text", text: t }).cat, want, t));
 // 11/10–12/16 訊息研究抓到的漏判
 [["正確的款式名稱: 測試上衣-白色\n數量:1\n原因:太大\n退款方式:購物金", "return_form"], ["你好 我訂購兩件商品 可是只有寄來一件", "defect"], ["我收到包裹裡面沒有背心", "defect"], ["請問我可以改宅配嗎？", "modify"]]
@@ -291,4 +291,34 @@ for (const t of ["請問什麼時候出貨", "甚麼時候出貨", "想問出貨
   let threw = false; try { AIx.parseReply('{"cat":"c_0000abcd","lines":{},"method":""}', 0); } catch (e) { threw = true; }
   eq(threw, true, "沒給的自訂類別不接受");
 }
-console.log("ok", cases.length + 58 + 32, "checks");
+
+// ---- 2026-12-20c 補三條規則 ----
+{
+  const C = require("./classify");
+  const one = (t) => C.classifyTurn({ parts: [{ type: "text", text: t }], prev: "" });
+  let n = 0; const eq = (got, want, msg) => { n++; assert.deepStrictEqual(got, want, msg); };
+  // 1) 直接說要退、又給了帳戶或品項 → 退貨申請（loose）
+  let r = one("抱歉，我重複訂單了 要退 牛仔裙+兩件式（咖） 謝謝 中國信託 822 123456789012");
+  eq([r.cat, r.bank, r.loose], ["return_form", true, true], "要退＋帳戶");
+  r = one("我重複訂單了 要退 牛仔裙+兩件式（咖）"); eq([r.cat, r.bank, r.loose], ["return_form", false, true], "要退＋品項＋原因");
+  r = one("想退貨 黑色長褲1件 尺寸不合 退刷"); eq([r.cat, r.loose], ["return_form", true], "要退＋品項數量＋退款方式");
+  [["我想退貨 要怎麼退", "return_ask"], ["想退這件洋裝可以嗎", "return_ask"], ["我要退貨", "return_ask"], ["想退貨 洋裝太大了", "return_ask"], ["想退貨 洋裝一件 有破洞", "defect"],
+   ["要退款到這個帳戶 玉山銀行 808 1234567890123", "refund_info"], ["退貨的匯款資料 台新銀行 812 12345678901234", "refund_info"], ["已寄回 要退 中信 822 123456789012", "sent_bank"],
+   ["中國信託 822 123456789012", "refund_info"], ["中信 123456789012", "refund_info"], ["國泰 0912345678", "other"], ["我在新光三越買的 電話0912345678", "address"]]
+    .forEach(([t, want]) => eq(one(t).cat, want, t));
+  eq(one("款式名稱: 牛仔裙 數量: 1 原因: 太大 退款方式: 退刷").loose, undefined, "照表格填的不是 loose");
+  eq(one("樂天市場也有賣嗎 訂單 20261215192059415").cat === "refund_info", false, "銀行名稱加訂單編號不是匯款資料");
+  eq(one("我的帳號是 中國信託 822-1234-5678-9012").cat, "refund_info", "帳號有分隔線");
+  // 2) 換尺寸：先當換貨並標記，改門市、改尺寸照舊是併單改單
+  r = one("你好請問靴子可以換小一號的嗎？"); eq([r.cat, r.swap], ["exchange", true], "換小一號");
+  r = one("想換大一號"); eq([r.cat, r.swap], ["exchange", true], "換大一號");
+  [["尺寸可以改成L嗎", "modify"], ["可以換門市嗎", "modify"], ["可以改取貨門市嗎", "modify"], ["想併單", "modify"]].forEach(([t, want]) => eq(one(t).cat, want, t));
+  eq(one("可以換貨嗎").swap, undefined, "一般換貨沒有標記");
+  // 3) 在門市買的東西有狀況：不是收件資料
+  eq(one("您好！ 12/19下午有去門市購買2件商品 但是回家後發現深灰鬆緊褲的吊牌 好像被店員剪掉了").cat, "other", "門市購買");
+  eq(one("門市店員說可以來這邊問").cat, "other", "提到店員");
+  eq(one("門市電話是多少").cat, "address", "問門市電話照舊");
+  eq(one("收件人電話要改").cat === "other", false, "改收件資料照舊不是其他");
+  globalThis.__c20 = n;
+}
+console.log("ok", cases.length + 58 + 32 + globalThis.__c20, "checks");
