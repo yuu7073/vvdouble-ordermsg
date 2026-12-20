@@ -15,7 +15,7 @@ const SHOPLINE_TOKEN = defineSecret("SHOPLINE_TOKEN"); // 與官網批次中心�
 const ANTHROPIC_KEY = defineSecret("ANTHROPIC_KEY"); // 與官網批次中心共用；AI 判讀用
 admin.initializeApp();
 
-const VERSION = "2026-12-20d";
+const VERSION = "2026-12-20e";
 const RULES_V = 17; // 判斷規則改版時加一：還沒處理的訊息會用新規則重新判一次
 const SL = "https://open.shopline.io/v1";
 const TOOL = "ordermsg";
@@ -31,7 +31,7 @@ async function aiJudge(tr, text, cfg) {
   if (!key) return { err: "沒有設定 AI 金鑰" };
   try {
     const a = await AI.judge(key, { text, prev: (tr && tr.prev) || "", hasImage: !!(tr && tr.hasImage), history: (tr && tr.history) || [], extra: customForAI(cfg) });
-    return { cat: a.cat, lines: a.lines || [], method: a.method || "", usage: a.usage };
+    return { cat: a.cat, lines: a.lines || [], method: a.method || "", more: !!a.more, upset: !!a.upset, usage: a.usage };
   } catch (e) { return { err: String(e.message || e).slice(0, 200) }; }
 }
 // 退貨申請拆欄位：AI 有把每一行分好就用 AI 的分法（內容都取自原文），沒有就用規則；AI 沒分到匯款資料但規則有抓到，補回來
@@ -120,7 +120,7 @@ const isCustomKey = (k) => /^c_[a-f0-9]{8}$/.test(String(k || ""));
 async function loadScn() {
   const s = await db().ref("/ordermsg/scn").get();
   const v = (s.exists() && s.val()) || {};
-  return { custom: v.custom || {}, off: v.off || {}, names: v.names || {}, tpl: v.tpl || {}, review: v.review || {}, v: v.v || 0, av: v.av || 0 };
+  return { custom: v.custom || {}, off: v.off || {}, names: v.names || {}, tpl: v.tpl || {}, review: v.review || {}, hand: v.hand || {}, guard: v.guard || {}, v: v.v || 0, av: v.av || 0 };
 }
 // 交給 AI 的自訂類別：只給還在用的，說明是「名稱＋客人會說什麼」
 function customForAI(cfg) {
@@ -143,7 +143,8 @@ function configView(cfg) {
   const pub = Object.assign({}, cfg); delete pub.scn;
   return { ok: true, config: pub, cats, templates: TEMPLATES, short, groups: GROUPS.map((g) => Object.assign({}, g, { cats: g.cats.concat(active.filter((id) => scn.custom[id].group === g.key)) })), baseCats: C.BASE_CATS.concat(active),
     noticeLabels, autoKeys: AUTO_KEYS(), lineTags: C.LINE_TAGS, shipDayOptions: SHIP_DAYS, sheetUrl: cfg.sheetId ? `https://docs.google.com/spreadsheets/d/${cfg.sheetId}/edit` : "",
-    map: C.MAP, desc: C.DESC, scn: { custom: scn.custom, off: scn.off, names: scn.names, tpl: scn.tpl, review: scn.review }, scnApi: 2 };
+    map: C.MAP, desc: C.DESC, scn: { custom: scn.custom, off: scn.off, names: scn.names, tpl: scn.tpl, review: scn.review, hand: scn.hand },
+    guards: C.GUARDS.map((g) => ({ key: g.key, label: g.label, desc: g.desc, sw: !!g.sw, on: C.guardOn(g.key, cfg) })), scnApi: 3 };
 }
 const SHIP_DAYS = ["3-5", "5-7", "7-10"]; // 現貨出貨天數（工作天），客服可以隨時在工作台切換
 const shipDaysOf = (v) => (SHIP_DAYS.indexOf(String(v)) >= 0 ? String(v) : SHIP_DAYS[0]);
@@ -191,18 +192,18 @@ async function getThread(convId, limit) {
 }
 // 客人最後連續傳的幾則（中間沒有店家回覆）合起來判斷
 function trailingCustomer(thread) {
-  const texts = [], parts = []; let hasImage = false, lastId = "", prev = "", imgs = 0;
+  const texts = [], parts = []; let hasImage = false, lastId = "", prev = "", prevAt = "", imgs = 0;
   let older = [];
   const pub = thread.filter((m) => !m.note);
   for (let i = 0; i < pub.length; i++) { // 由新到舊
     const m = pub[i];
-    if (m.byMerchant) { prev = m.text || ""; older = pub.slice(i + 1); break; }
+    if (m.byMerchant) { prev = m.text || ""; prevAt = m.at || ""; older = pub.slice(i + 1); break; }
     if (!lastId) lastId = m.id;
     if (isImg(m)) { hasImage = true; imgs++; }
     if (m.text) texts.unshift(m.text);
     parts.unshift({ type: m.type, text: m.text || "" });
   }
-  return { text: texts.join("\n"), hasImage, imgs, lastId, parts, prev, history: historyOf(older) };
+  return { text: texts.join("\n"), hasImage, imgs, lastId, parts, prev, prevAt, history: historyOf(older) };
 }
 // 這次發話之前的最近幾則（由舊到新），給 AI 當前文；只留誰說的和文字
 function historyOf(olderNewestFirst) {
@@ -386,7 +387,7 @@ async function decide(base, it, cfg, lazyRows, st, text, opt) {
   if (cat === "bank_check") p.why = bankWhy || "匯款資料要確認";
   else if (bankWhy && !p.why) p.why = bankWhy;
   p.bankWhy = bankWhy; p.bankAsk = bankAsk; p.noMethod = noMethod;
-  if (holdWhy) { p.auto = false; p.why = holdWhy; } // 有範本也先給客服看
+  if (holdWhy) { p.auto = false; p.why = holdWhy; p.blk = "g_noreturn"; } // 有範本也先給客服看
   if (cat === "return_form" && bankWhy && p.mode === "reply") {
     const rc = recheckTail(cfg, bankAsk);
     if (rc) p.text = p.text + "\n\n" + rc; else { p.auto = false; } // 沒有「請客人再確認」的範本就不自動送，讓客服看
@@ -397,7 +398,7 @@ async function decide(base, it, cfg, lazyRows, st, text, opt) {
     Object.assign(p, { cat: q.cat, label: q.label, mode: q.mode, tpl: "", op: "", text: "", auto: false, why: "「" + lb + "」已刪除，由客服回覆" });
   }
   if (p.mode === "reply" && st && st.lastTpl === p.tpl && Date.now() - (st.lastTplAt || 0) < DUP_WINDOW) {
-    p.mode = "human"; p.auto = false; p.text = ""; p.op = ""; p.why = "這張訂單剛回過同一個範本";
+    p.mode = "human"; p.auto = false; p.text = ""; p.op = ""; p.why = "這張訂單剛回過同一個範本"; p.blk = "g_dup";
   }
   return p;
 }
@@ -483,8 +484,20 @@ async function pruneLog() {
 function aiState(ai, g, aiTry, labels, aiV) {
   if (!ai) return {};
   if (ai.err) return { aiErr: ai.err, aiTry: aiTry || 0 };
-  return Object.assign({ ai: ai.cat, aiSame: !!g.same, aiV }, g.use ? { aiUse: true } : {}, labels ? { aiLines: labels.lines, aiMethod: labels.method || "" } : {});
+  return Object.assign({ ai: ai.cat, aiSame: !!g.same, aiV }, g.use ? { aiUse: true } : {}, ai.more ? { aiMore: true } : {}, ai.upset ? { aiUpset: true } : {}, labels ? { aiLines: labels.lines, aiMethod: labels.method || "" } : {});
 }
+// 「一律轉人工」的狀況（規則圖上那一支，管理者可以個別關掉）：回傳符合的那一條，沒有就空字串
+const AGAIN_GAP = 2 * 60000; // 客人前面那一則店家訊息，和工具上次自動回的時間差在這之內，就當成是工具回的那一則
+function guardOf(p, text, ai, tr, st, cfg) {
+  if (p.mode !== "reply") return "";
+  const aiOk = ai && !ai.err;
+  if (C.guardOn("g_fit", cfg) && aiOk && ai.more) return "g_fit";
+  if (C.guardOn("g_tone", cfg) && (C.isUrgent("", text) || (aiOk && ai.upset))) return "g_tone"; // 看語氣，不看類別（瑕疵、催促本身另外有急件標記）
+  if (C.guardOn("g_image", cfg) && tr && tr.hasImage && p.cat !== "return_sent" && p.cat !== "sent_bank") return "g_image";
+  if (C.guardOn("g_again", cfg) && st && st.autoAt && tr && tr.prevAt && Math.abs(Date.parse(tr.prevAt) - st.autoAt) < AGAIN_GAP) return "g_again";
+  return "";
+}
+const addWhy = (p, t) => { if (t && (p.why || "").indexOf(t) < 0) p.why = p.why ? p.why + "；" + t : t; };
 // 畫面上給客服看的 AI 說明（從狀態讀回來）
 function aiNoteOf(st, cfg) {
   if (!st) return "";
@@ -526,6 +539,7 @@ async function runScan(by) {
     const keep = st && st.lastTpl ? { lastTpl: st.lastTpl, lastTplAt: st.lastTplAt || 0 } : {};
     if (st && st.thanked) keep.thanked = true;
     if (st && st.noReturn) keep.noReturn = true;
+    if (st && st.autoAt) keep.autoAt = st.autoAt;
     const fromCustomer = lm.sender_type === "User";
     const oid = it.order_id || it.id;
     if (!fromCustomer && threadBudget <= 0) continue; // 這輪看不完，下一輪再看
@@ -550,7 +564,7 @@ async function runScan(by) {
     // AI 把關：有文字的訊息都請 AI 判一次；只有圖片的照規則。同一則判過就沿用，不重問
     let ai = null, aiTry = 0;
     if (cfg.ai && norm(text)) {
-      if (st && st.ai && st.custMsgId === custId0 && String(st.aiV) === AIV) ai = { cat: st.ai, lines: st.aiLines || [], method: st.aiMethod || "", kept: true };
+      if (st && st.ai && st.custMsgId === custId0 && String(st.aiV) === AIV) ai = { cat: st.ai, lines: st.aiLines || [], method: st.aiMethod || "", more: !!st.aiMore, upset: !!st.aiUpset, kept: true };
       else if (aiLeft > 0) { aiLeft--; ai = await aiJudge(tr, text, cfg); aiTry = ((st && st.custMsgId === custId0 && st.aiTry) || 0) + (ai.err ? 1 : 0); if (ai.err) console.error("ai", ai.err); }
       else { ai = { err: "這一輪判讀的則數用完了" }; aiTry = (st && st.custMsgId === custId0 && st.aiTry) || 0; }
     }
@@ -559,6 +573,10 @@ async function runScan(by) {
     const p = await decide(g.eff, it, cfg, lazyRows, st, text, { full: true, labels });
     if (g.hold) { p.auto = false; p.why = p.why ? p.why + "；" + g.note : g.note; }
     if (!fromCustomer) p.auto = false; // 上面有內部備註＝客服看過了，只列待處理，不自動回
+    const scnAuto = !!(cfg.live && cfg.auto[p.cat]) && !C.isHand(p.cat, cfg); // 這個情境開著自動回覆
+    if (same && String(st.rv) !== RV && !aiRetry) p.auto = false; // 規則或情境改過之後的重判：只更新分類和建議回覆，不回頭補發舊訊息
+    const gd = guardOf(p, text, ai, tr, st, cfg);
+    if (gd) { p.auto = false; addWhy(p, C.GUARD_NOTE[gd]); }
     if (!fromCustomer && p.done) { // 客人要取消、訂單已取消、客服也留了備註 → 已經處理完
       out.checked--;
       await ref.set(Object.assign({ lastMsgId: lm.id, custMsgId: (tr && tr.lastId) || "", act: "merchant", cat: p.cat, at: Date.now(), orderNumber: it.order_number || "" }, keep));
@@ -585,12 +603,14 @@ async function runScan(by) {
       if (go) {
         const r = await sendOrderMessage(oid, p.text);
         status = r.status; act = r.ok ? "sent" : "failed";
-        if (r.ok) { keep.lastTpl = p.tpl; keep.lastTplAt = Date.now(); if (p.tpl === "thanks") keep.thanked = true; if (p.tpl === "return_no") keep.noReturn = true; }
+        if (r.ok) { keep.lastTpl = p.tpl; keep.lastTplAt = Date.now(); keep.autoAt = Date.now(); if (p.tpl === "thanks") keep.thanked = true; if (p.tpl === "return_no") keep.noReturn = true; }
       }
     }
+    // 開著自動回覆的情境這次沒有自動送：記下是被哪一條擋下來（統計用）
+    const blk = !scnAuto || act === "sent" || act === "failed" ? "" : !fromCustomer ? "g_note" : p.blk || (g.hold ? "g_ai" : gd || (needRec && !recOk ? "rec" : "other"));
     out[act]++;
-    await ref.set(Object.assign({ lastMsgId: lm.id, custMsgId: (tr && tr.lastId) || lm.id, under: !fromCustomer, msgAt: lm.created_at || "", cat: p.cat, baseCat: g.eff.cat, ruleCat: base.cat, bank: !!base.bank, bankWhy: p.bankWhy || "", bankAsk: p.bankAsk || "", noMethod: !!p.noMethod, urgent: !!base.urgent, img: tr ? tr.imgs || 0 : (lm.type === "image" ? 1 : 0), rv: RV, act, rec: rec || prevRec || "", at: Date.now(), orderNumber: it.order_number || "" }, keep, aiState(ai, g, aiTry, labels, AIV)));
-    if (!redo || act === "sent" || act === "failed" || (rec && rec !== "exists")) await addLog(Object.assign({ src: "scan", convId: it.id, orderNumber: it.order_number || "", cat: p.cat, act, rec, op, tpl: act === "sent" ? p.tpl : "", msgAt: lm.created_at || "", by: by || "排程", status }, ai && !ai.err ? { ai: ai.cat, aiSame: !!g.same, rule: base.cat } : {}, g.use ? { aiUse: 1 } : {}, ai && ai.err ? { aiErr: 1 } : {}));
+    await ref.set(Object.assign({ lastMsgId: lm.id, custMsgId: (tr && tr.lastId) || lm.id, under: !fromCustomer, msgAt: lm.created_at || "", cat: p.cat, baseCat: g.eff.cat, ruleCat: base.cat, bank: !!base.bank, bankWhy: p.bankWhy || "", bankAsk: p.bankAsk || "", noMethod: !!p.noMethod, urgent: !!base.urgent, guard: gd, img: tr ? tr.imgs || 0 : (lm.type === "image" ? 1 : 0), rv: RV, act, rec: rec || prevRec || "", at: Date.now(), orderNumber: it.order_number || "" }, keep, aiState(ai, g, aiTry, labels, AIV)));
+    if (!redo || act === "sent" || act === "failed" || (rec && rec !== "exists")) await addLog(Object.assign({ src: "scan", convId: it.id, orderNumber: it.order_number || "", cat: p.cat, act, rec, op, tpl: act === "sent" ? p.tpl : "", msgAt: lm.created_at || "", by: by || "排程", status }, blk ? { blk } : {}, ai && !ai.err ? { ai: ai.cat, aiSame: !!g.same, rule: base.cat } : {}, g.use ? { aiUse: 1 } : {}, ai && ai.err ? { aiErr: 1 } : {}));
   }
   // 助理在報表勾了「已退款」→ 通知客人
   if (cfg.sheetId) {
@@ -672,6 +692,8 @@ exports.ordermsg = onRequest(
             if (under) { p.auto = false; if (!p.why) p.why = "上面有內部備註"; }
             const an = done || !cfg.ai ? "" : aiNoteOf(st, cfg);
             if (an) { p.auto = false; if ((p.why || "").indexOf(an) < 0) p.why = p.why ? p.why + "；" + an : an; }
+            const gk = done || !st ? "" : String(st.guard || ""); // 掃描時記下的「一律轉人工」原因；那一條後來被關掉就不顯示
+            if (gk && C.GUARD_NOTE[gk] && C.guardOn(gk, cfg) && p.mode === "reply") { p.auto = false; addWhy(p, C.GUARD_NOTE[gk]); }
             // 急件：內容本身急（瑕疵、催促、指定日期、語氣不滿），或等超過 48 小時還沒處理
             o.urgent = !done && p.mode !== "skip" && (!!base.urgent || !!(st && st.urgent) || Date.now() - (Date.parse(lm.created_at || "") || Date.now()) > 48 * 3600000);
             return Object.assign(o, { cat: p.cat, label: p.label, mode: p.mode, why: p.why, auto: p.auto, flag: p.flag || "", reply: p.mode === "reply" ? p.text : "", tpl: p.mode === "reply" ? p.tpl : "", op: p.mode === "reply" ? p.op : "" });
@@ -746,7 +768,7 @@ exports.ordermsg = onRequest(
         case "stats": {
           const [s, scn] = await Promise.all([db().ref("/ordermsg/log").orderByKey().limitToLast(6000).get(), loadScn()]);
           const since = Date.now() - 7 * 86400000;
-          const cats = {}, days = {};
+          const cats = {}, days = {}, blocks = {}; let autoSent = 0;
           const slot = (k) => cats[k] || (cats[k] = { n: 0, auto: 0, manual: 0, edited: 0, human: 0, skip: 0, dry: 0, wrong: 0, mins: 0, minsN: 0 });
           const dayKey = (t) => new Date(t).toLocaleDateString("sv-SE", { timeZone: "Asia/Taipei" }).slice(5).replace("-", "/");
           s.forEach((ch) => {
@@ -755,6 +777,8 @@ exports.ordermsg = onRequest(
             if (!r.cat) return;
             const scan = r.src ? r.src === "scan" : (r.act === "dry" || r.act === "human" || r.act === "skip" || r.by === "排程");
             const c = slot(r.cat);
+            if (scan && r.blk) blocks[r.blk] = (blocks[r.blk] || 0) + 1;
+            if (scan && r.act === "sent") autoSent++;
             if (scan) { c.n++; days[dayKey(r.at)] = (days[dayKey(r.at)] || 0) + 1; if (r.act === "sent") c.auto++; else if (r.act === "human") c.human++; else if (r.act === "skip") c.skip++; else if (r.act === "dry") c.dry++; }
             else if (r.act === "sent" && r.src !== "notice") {
               c.manual++; if (r.edited) c.edited++;
@@ -763,7 +787,9 @@ exports.ordermsg = onRequest(
           });
           const rows = Object.keys(cats).map((k) => Object.assign({ cat: k, label: C.labelOf(k, { scn }) }, cats[k], { avgMin: cats[k].minsN ? Math.round(cats[k].mins / cats[k].minsN) : null })).sort((a, b) => b.n - a.n);
           const dlist = []; for (let i = 6; i >= 0; i--) { const k = dayKey(Date.now() - i * 86400000); dlist.push({ d: k, n: days[k] || 0 }); }
-          return res.json({ ok: true, rows, days: dlist });
+          const gl = {}; C.GUARDS.forEach((g) => { gl[g.key] = g.label; }); gl.rec = "報表沒登記成功"; gl.other = "其他";
+          const blk = Object.keys(blocks).map((k) => ({ key: k, label: gl[k] || k, n: blocks[k] })).sort((a, b) => b.n - a.n);
+          return res.json({ ok: true, rows, days: dlist, blocks: blk, autoSent });
         }
 
         // 標成已處理（不用回、或已在別處處理）
@@ -862,8 +888,8 @@ exports.ordermsg = onRequest(
               if (!t || (!t.text && !t.hasImage)) return { no, skip: 1 };
               const rule = C.classifyTurn({ parts: t.parts, prev: t.prev });
               const a0 = t.text ? await aiJudge(t, t.text) : { err: "只有圖片，不問 AI" };
-              const a = a0.err ? a0 : { cat: a0.cat, same: AI.agree(rule.cat, a0.cat), usage: a0.usage, form: null };
-              return Object.assign({ no, at: t.at, rule: rule.cat, text: maskDigits(t.text).replace(/\s+/g, " ").slice(0, 90), img: t.hasImage ? 1 : 0, prev: maskDigits(t.prev).replace(/\s+/g, " ").slice(-50), after: maskDigits(t.after).replace(/\s+/g, " ").slice(0, 50) }, a.err ? { err: a.err } : { ai: a.cat, same: a.same, form: a.form || null, usage: a.usage });
+              const a = a0.err ? a0 : { cat: a0.cat, same: AI.agree(rule.cat, a0.cat), usage: a0.usage, form: null, more: a0.more, upset: a0.upset };
+              return Object.assign({ no, at: t.at, rule: rule.cat, text: maskDigits(t.text).replace(/\s+/g, " ").slice(0, 90), img: t.hasImage ? 1 : 0, prev: maskDigits(t.prev).replace(/\s+/g, " ").slice(-50), after: maskDigits(t.after).replace(/\s+/g, " ").slice(0, 50) }, a.err ? { err: a.err } : { ai: a.cat, same: a.same, form: a.form || null, usage: a.usage, more: a.more ? 1 : 0, upset: a.upset ? 1 : 0, tone: C.isUrgent("", t.text) ? 1 : 0 });
             } catch (e) { return { no, err: String(e.message || e).slice(0, 120) }; }
           }));
           return res.json({ ok: true, model: AI.MODEL, total: (data.items || []).length, rows });
@@ -940,11 +966,34 @@ exports.ordermsg = onRequest(
         // 回覆規則圖：客服確認這個情境的邏輯（沒問題／要調整＋備註）
         case "scnReview": {
           const scn = await loadScn(); const key = String(body.key || "");
-          if (!(CATS[key] || C.NOTICE_LABEL[key] || (isCustomKey(key) && scn.custom[key]))) return res.status(400).json({ error: "沒有這個情境" });
+          if (!(CATS[key] || C.NOTICE_LABEL[key] || (isCustomKey(key) && scn.custom[key]) || C.GUARDS.some((g) => g.key === key))) return res.status(400).json({ error: "沒有這個情境" });
           const st = ["ok", "fix"].indexOf(body.s) >= 0 ? String(body.s) : "";
           const v = st ? { s: st, note: st === "fix" ? norm(body.note).slice(0, 300) : "", by: user.email, at: Date.now() } : null;
           await db().ref("/ordermsg/scn/review/" + key).set(v);
           return res.json({ ok: true, key, review: v });
+        }
+
+        // 回覆規則圖：情境的處理方式。auto 自動回覆（管理者才能開）｜ready 帶好範本給客服確認｜hand 轉人工
+        case "scnMode": {
+          const scn = await loadScn(); const key = String(body.key || ""), mode = String(body.mode || "");
+          const c = C.catOf(key, { scn });
+          if (!c || c.mode !== "reply" || ["auto", "ready", "hand"].indexOf(mode) < 0) return res.status(400).json({ error: "這個情境不能改處理方式" });
+          const canAuto = AUTO_KEYS().indexOf(key) >= 0 && !c.own;
+          if (mode === "auto") { adminOnly(); if (!canAuto) return res.status(400).json({ error: "這個情境不能設定自動回覆" }); }
+          await db().ref("/ordermsg/scn/hand/" + key).set(mode === "hand" ? { by: user.email, at: Date.now() } : null);
+          if (canAuto) await db().ref("/ordermsg/config/auto/" + key).set(mode === "auto"); // 改成待確認或轉人工，自動回覆一起關掉
+          await addLog({ convId: "", orderNumber: "", cat: "", key, act: "scn-mode", to: mode, by: user.email, status: 0 });
+          return res.json(configView(await loadConfig()));
+        }
+
+        // 回覆規則圖：「一律轉人工」裡可以關的那幾條（管理者）
+        case "scnGuard": {
+          adminOnly();
+          const key = String(body.key || "");
+          if (!C.isGuardSw(key)) return res.status(400).json({ error: "這一條是固定的，不能關" });
+          await db().ref("/ordermsg/scn/guard/" + key).set(body.on === false ? false : null);
+          await addLog({ convId: "", orderNumber: "", cat: "", key, act: body.on === false ? "guard-off" : "guard-on", by: user.email, status: 0 });
+          return res.json(configView(await loadConfig()));
         }
 
         // 回覆規則圖：單一類別的自動回覆開關（管理者）
@@ -953,6 +1002,7 @@ exports.ordermsg = onRequest(
           const key = String(body.key || "");
           if (AUTO_KEYS().indexOf(key) < 0) return res.status(400).json({ error: "這個情境不能設定自動回覆" });
           await db().ref("/ordermsg/config/auto/" + key).set(body.on === true);
+          if (body.on === true) await db().ref("/ordermsg/scn/hand/" + key).set(null);
           await addLog({ convId: "", orderNumber: "", cat: "", key, act: body.on === true ? "scn-auto-on" : "scn-auto-off", by: user.email, status: 0 });
           return res.json(configView(await loadConfig()));
         }

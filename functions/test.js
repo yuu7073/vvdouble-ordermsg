@@ -321,4 +321,29 @@ for (const t of ["請問什麼時候出貨", "甚麼時候出貨", "想問出貨
   eq(one("收件人電話要改").cat === "other", false, "改收件資料照舊不是其他");
   globalThis.__c20 = n;
 }
-console.log("ok", cases.length + 58 + 32 + globalThis.__c20, "checks");
+// ---- 2026-12-20e 情境轉人工、一律轉人工的條件、AI 多回的兩題 ----
+{
+  const assert = require("assert"); const C = require("./classify.js"); const AI = require("./ai.js"); let n = 0;
+  const eq = (a, b, m) => { assert.deepStrictEqual(a, b, m); n++; };
+  const base = { live: true, auto: { ship_time: true }, templates: { ship_time: "DEAR 現貨{出貨天數}工作天" }, shipDays: "3-5" };
+  let p = C.plan("ship_time", base, {}, "s");
+  eq([p.mode, p.auto, /3-5/.test(p.text)], ["reply", true, true], "一般：自動回覆");
+  p = C.plan("ship_time", Object.assign({}, base, { scn: { hand: { ship_time: { at: 1 } } } }), {}, "s");
+  eq([p.mode, p.auto, p.text, p.why], ["human", false, "", "這個情境設成轉人工"], "設成轉人工：不帶範本、不自動回");
+  p = C.plan("invoice", Object.assign({}, base, { scn: { hand: { invoice: { at: 1 } } } }), {}, "s");
+  eq([p.mode, p.why], ["human", ""], "本來就人工的類別不受影響");
+  eq(C.isHand("ship_time", { scn: { hand: { ship_time: null } } }), false, "清掉的轉人工");
+  eq(C.GUARDS.length, 9, "九條");
+  eq(C.GUARDS.filter((g) => g.sw).map((g) => g.key).sort(), ["g_again", "g_fit", "g_image", "g_tone"], "可以關的四條");
+  eq(["g_fit", "g_again", "g_image", "g_tone"].every((k) => C.guardOn(k, {}) && C.guardOn(k, { scn: {} }) && C.GUARD_NOTE[k]), true, "預設都開、都有說明");
+  eq(C.guardOn("g_image", { scn: { guard: { g_image: false } } }), false, "關掉一條");
+  eq(C.guardOn("g_ai", { scn: { guard: { g_ai: false } } }), true, "固定的關不掉");
+  eq([C.isUrgent("", "請問什麼時候會出貨"), C.isUrgent("", "都沒回是怎樣"), C.isUrgent("", "等很久了")], [false, true, true], "語氣只看用詞");
+  const pr = (o) => AI.parseReply(JSON.stringify(o), 0, []);
+  eq([pr({ cat: "ship_time" }).more, pr({ cat: "ship_time" }).upset], [false, false], "AI 沒回這兩題：當成沒有");
+  eq([pr({ cat: "ship_time", more: true, upset: true }).more, pr({ cat: "ship_time", more: true, upset: true }).upset], [true, true], "AI 回 true");
+  eq([pr({ cat: "ship_time", more: "true", upset: 1 }).more, pr({ cat: "ship_time", more: "true", upset: 1 }).upset], [false, false], "不是布林值不算");
+  eq(/"more":false,"upset":false\}$/.test(AI.buildSystem()), true, "提示有要求這兩題");
+  globalThis.__c20e = n;
+}
+console.log("ok", cases.length + 58 + 32 + globalThis.__c20 + globalThis.__c20e, "checks");

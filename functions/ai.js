@@ -91,8 +91,12 @@ const buildSystem = (extra) => [
   "",
   "三、method：客人選的退款方式，只能是「匯款」「退刷」「購物金」或空字串。有提供銀行帳戶就是「匯款」。",
   "",
+  "四、more：true 或 false。<客人留言> 裡除了 cat 這件事以外，還有沒有「另一個需要客服回答或處理的問題、要求」。問候、道謝、對同一件事的補充說明、退貨資料的各個欄位都不算；確定有才填 true。",
+  "",
+  "五、upset：true 或 false。客人的語氣明顯不滿、在抱怨，或表示很急、已經等很久，才填 true；一般的詢問是 false。",
+  "",
   "只輸出一個 JSON 物件，不要有其他文字：",
-  '{"cat":"…","lines":{"1":"item","2":"qty","3":"reason"},"method":"…"}',
+  '{"cat":"…","lines":{"1":"item","2":"qty","3":"reason"},"method":"…","more":false,"upset":false}',
 ]).join("\n");
 const SYSTEM = buildSystem();
 // 自訂類別的說明：一行、不留換行，長度有上限
@@ -118,7 +122,7 @@ function parseReply(txt, nLines, extraKeys) {
   else if (o.lines && typeof o.lines === "object") { for (let i = 1; i <= nLines; i++) { if (o.lines[i] == null) { lines = []; break; } lines.push(fld(o.lines[i])); } if (Object.keys(o.lines).length !== nLines) lines = []; }
   if (lines.length !== nLines) lines = []; // 行數對不上就不用它拆欄位
   const method = ["匯款", "退刷", "購物金"].indexOf(String(o.method || "")) >= 0 ? String(o.method) : "";
-  return { cat, lines, method };
+  return { cat, lines, method, more: o.more === true, upset: o.upset === true };
 }
 
 // 用 AI 給的「每一行是哪一欄」，從原文組出報表欄位（內容都來自原文）

@@ -113,6 +113,24 @@ const DESC = {
   pickup_remind: "超商到店後還沒取", overdue_notice: "包裹逾期未取被退回", refund_notice: "助理在報表勾了已退款",
 };
 
+// 規則圖「一律轉人工」那一支：符合就不自動回覆，交給客服確認。sw＝管理者可以關；其餘是固定的
+const GUARDS = [
+  { key: "g_fit", label: "還有別的問題沒回答到", desc: "除了這個情境，客人還問了別的事，範本回不完整", note: "還有別的問題沒回答到", sw: true },
+  { key: "g_again", label: "自動回覆後又來訊", desc: "上一則是工具自動回的，客人接著又回話", note: "上一則是自動回覆，客人又來訊", sw: true },
+  { key: "g_image", label: "有附圖片", desc: "工具看不到圖片內容；「已寄回」附收據除外", note: "有附圖片，工具看不到內容", sw: true },
+  { key: "g_tone", label: "語氣不滿或很急", desc: "抱怨、催促、等很久沒人回", note: "語氣不滿或很急", sw: true },
+  { key: "g_ai", label: "規則和 AI 判讀不同", desc: "兩邊判的情境不一樣，或 AI 沒回應" },
+  { key: "g_multi", label: "一次問好幾件事", desc: "一則留言講了兩件以上的事" },
+  { key: "g_noreturn", label: "有不提供退貨的商品", desc: "訂單裡部分商品是 39 折以下或貼身衣物" },
+  { key: "g_dup", label: "剛回過同一個範本", desc: "同一張訂單三天內不重複回一樣的內容" },
+  { key: "g_note", label: "客服留了內部備註", desc: "代表客服看過了，不再自動回" },
+];
+const GUARD_NOTE = {}; GUARDS.forEach((g) => { if (g.note) GUARD_NOTE[g.key] = g.note; });
+const isGuardSw = (k) => GUARDS.some((g) => g.key === k && g.sw);
+const guardOn = (k, cfg) => !isGuardSw(k) || (scnOf(cfg).guard || {})[k] !== false; // 預設都開
+// 情境被設成「轉人工」：有範本也不帶、不自動回，一律由客服回
+const isHand = (cat, cfg) => !!(scnOf(cfg).hand || {})[cat];
+
 function norm(s) {
   return String(s || "").replace(/\r/g, "").trim();
 }
@@ -558,6 +576,7 @@ function plan(cat, cfg, vars, seed) {
   const c = catOf(cat, cfg) || CATS.other;
   const out = { cat, label: catOf(cat, cfg) ? labelOf(cat, cfg) : c.label, mode: c.mode, tpl: c.tpl || "", op: c.op || "", text: "", auto: false, why: "" };
   if (c.mode !== "reply") return out;
+  if (isHand(cat, cfg)) { out.mode = "human"; out.op = ""; out.why = "這個情境設成轉人工"; return out; }
   const text = norm(c.own ? c.text : ((cfg || {}).templates || {})[c.tpl]);
   if (!text) { out.mode = "human"; out.why = "範本未設定"; return out; }
   const gv = Object.assign({ "出貨天數": (cfg || {}).shipDays || "" }, vars || {});
@@ -572,4 +591,4 @@ function plan(cat, cfg, vars, seed) {
 // 客服可以手動改成的類別（工具自己會再細分現貨／預購、可取消／已出貨…）
 const BASE_CATS = ["ship_time", "ship_other", "return_ask", "return_form", "return_sent", "refund_method", "return_other", "refund_status", "refund_info", "cancel", "cancel_part", "modify", "address", "deadline", "price", "invoice", "product", "size_q", "defect", "exchange", "answer", "after_notice", "urge", "member", "english", "image", "other", "thanks", "closing"];
 
-module.exports = { CATS, TEMPLATES, TPL_SHORT, GROUPS, MAP, DESC, catOf, labelOf, isOff, catTpls, METHOD_TPL, BASE_CATS, NOTICE_LABEL, isUrgent, noticeOf, noticeText, mdTaipei, classify, classifyTurn, withContext, pickRefundMethod, plan, resolveShip, resolveCancel, parseReturn, sheetRow, refundLookup, nonReturnable, pendingNotices, noticePlan, fill, vary, listOf, bankCheck, half, hasTagLine, LINE_TAGS, maskDigits, norm };
+module.exports = { CATS, TEMPLATES, TPL_SHORT, GROUPS, MAP, DESC, GUARDS, GUARD_NOTE, isGuardSw, guardOn, isHand, catOf, labelOf, isOff, catTpls, METHOD_TPL, BASE_CATS, NOTICE_LABEL, isUrgent, noticeOf, noticeText, mdTaipei, classify, classifyTurn, withContext, pickRefundMethod, plan, resolveShip, resolveCancel, parseReturn, sheetRow, refundLookup, nonReturnable, pendingNotices, noticePlan, fill, vary, listOf, bankCheck, half, hasTagLine, LINE_TAGS, maskDigits, norm };
