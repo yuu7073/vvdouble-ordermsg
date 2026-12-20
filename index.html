@@ -290,7 +290,7 @@ tr.sel td{background:var(--sel)}
 .rmleaf{position:absolute;width:380px;height:36px;line-height:36px;font-size:13.5px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .rmleaf.l{text-align:right}
 .rmwait{position:absolute;inset:0;display:grid;place-items:center;color:var(--mute);background:var(--bg);z-index:4}
-.rmpanel{position:absolute;top:16px;right:16px;width:392px;max-width:calc(100% - 32px);max-height:calc(100% - 32px);overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);padding:16px 18px;z-index:5}
+.rmpanel{position:absolute;left:0;top:0;width:392px;max-width:calc(100% - 32px);max-height:calc(100% - 32px);overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);padding:16px 18px;z-index:5}
 .rmph{display:flex;align-items:center;gap:8px;margin-bottom:10px}
 .rmph b{flex:1;min-width:0;font-size:16px;overflow-wrap:anywhere}
 .rmrow{display:flex;gap:12px;font-size:13.5px;line-height:1.7;padding:7px 0;border-top:1px solid var(--line)}
@@ -357,7 +357,7 @@ textarea.rmin{padding:9px 12px;line-height:1.7;resize:vertical}
   .cfg{grid-template-columns:1fr}
   .rmhd{padding:10px 12px}
   .rmtools .rml,.rmtools .who{display:none}
-  .rmpanel{left:8px;right:8px;top:auto;bottom:8px;width:auto;max-width:none;max-height:72%}
+  .rmpanel{left:8px!important;right:8px;top:auto!important;bottom:8px;width:auto;max-width:none;max-height:72%}
 }
 </style>
 </head>
@@ -1093,7 +1093,7 @@ var VVAuth = (function(){
 
   /* ---------- 回覆規則圖 ---------- */
   var MC = { W: 2030, RH: 46, NH: 36, GG: 22, XR: 940, RW: 150, GW: 148, CW: 250, LW: 380, PW: 408 };
-  var M = { z: 1, tx: 0, ty: 0, H: 400, pos: {}, gl: {}, sel: '', mode: '', stats: {}, fitted: false, drag: null, moved: false, group: 'order', snackT: 0, busy: false };
+  var M = { z: 1, tx: 0, ty: 0, H: 400, pos: {}, gl: {}, sel: '', mode: '', stats: {}, fitted: false, drag: null, moved: false, group: 'order', snackT: 0, busy: false, gpos: {}, anchor: null, dirty: false, skipClose: false };
   var CHIPT = { auto: '自動回覆', ready: '待確認', todo: '待回覆', skip: '免回覆' };
   var SVGNS = 'http://www.w3.org/2000/svg';
   function tplKeysOf(k){ return k === 'refund_notice' ? ['refund_bank', 'refund_card', 'refund_credit'] : S.noticeLabels[k] ? [k] : (S.cats[k] && S.cats[k].tpl && S.tpls[S.cats[k].tpl]) ? [S.cats[k].tpl] : []; }
@@ -1120,14 +1120,26 @@ var VVAuth = (function(){
     var st = $('mapStage'), d = Math.max(8, Math.round(24 * M.z));
     st.style.backgroundSize = d + 'px ' + d + 'px'; st.style.backgroundPosition = M.tx + 'px ' + M.ty + 'px';
     $('zPct').textContent = Math.round(M.z * 100) + '%';
+    placePanel();
   }
   function stageSize(){ var s = $('mapStage'); return { w: s.clientWidth || 1200, h: s.clientHeight || 700 }; }
   function fitMap(){ var v = stageSize(), z = Math.min(1, Math.min(v.w / MC.W, v.h / M.H) * 0.985); M.z = Math.round(z * 1000) / 1000; M.tx = Math.round((v.w - MC.W * M.z) / 2); M.ty = Math.round((v.h - M.H * M.z) / 2); applyXf(); }
   function zoomAt(px, py, nz){ nz = Math.max(0.3, Math.min(1.8, nz)); M.tx = Math.round(px - (px - M.tx) * nz / M.z); M.ty = Math.round(py - (py - M.ty) * nz / M.z); M.z = nz; applyXf(); }
-  /* 節點不在看得到的範圍內就移過去（右邊開著情境卡時要扣掉它的寬度） */
+  /* 情境卡開在點的那個節點旁邊：右邊放得下就放右邊，不然放左邊；移動、縮放畫布時跟著走 */
+  function placePanel(){
+    var p = $('mapPanel'); if (p.hidden) return;
+    if (window.matchMedia('(max-width:1020px)').matches) { p.style.left = ''; p.style.top = ''; return; } // 窄螢幕固定在下方
+    var v = stageSize(), a = M.anchor || {}, pw = p.offsetWidth, ph = p.offsetHeight, r = null, left, top;
+    if (a.k && M.pos[a.k]) r = { x: (M.pos[a.k].x - MC.CW / 2) * M.z + M.tx, y: (M.pos[a.k].y - MC.NH / 2) * M.z + M.ty, w: MC.CW * M.z };
+    else if (a.g && M.gpos[a.g]) r = { x: M.gpos[a.g].x * M.z + M.tx, y: M.gpos[a.g].y * M.z + M.ty, w: MC.GW * M.z };
+    if (!r) { left = v.w - pw - 16; top = 16; } // 右上角「新增情境」按鈕開的，放在按鈕下面
+    else { left = r.x + r.w + 12; if (left + pw > v.w - 8 && r.x - 12 - pw >= 8) left = r.x - 12 - pw; top = r.y - 14; }
+    p.style.left = Math.round(Math.max(8, Math.min(left, v.w - pw - 8))) + 'px'; p.style.top = Math.round(Math.max(8, Math.min(top, v.h - ph - 8))) + 'px';
+  }
+  /* 節點不在看得到的範圍內就移過去 */
   function revealNode(k){
     var p = M.pos[k]; if (!p) return;
-    var v = stageSize(), pw = $('mapPanel').hidden || v.w < 760 ? 0 : MC.PW, sx = p.x * M.z + M.tx, sy = p.y * M.z + M.ty, hw = MC.CW / 2 * M.z + 10;
+    var v = stageSize(), pw = 0, sx = p.x * M.z + M.tx, sy = p.y * M.z + M.ty, hw = MC.CW / 2 * M.z + 10;
     var dx = sx + hw > v.w - pw ? v.w - pw - 24 - (sx + hw) : sx - hw < 0 ? 24 - (sx - hw) : 0, dy = sy > v.h - 30 ? v.h - 60 - sy : sy < 30 ? 60 - sy : 0;
     if (!dx && !dy) return; // 只移剛好看得到的距離，不整張跳走
     M.tx = Math.round(M.tx + dx); M.ty = Math.round(M.ty + dy); applyXf();
@@ -1138,7 +1150,7 @@ var VVAuth = (function(){
     var gs = mapGroups(), R = gs.filter(function(g){ return g.right; }), L = gs.filter(function(g){ return !g.right; });
     function sideH(a){ var n = 0; a.forEach(function(g){ n += Math.max(g.cats.length, 1) * MC.RH; }); return n + Math.max(a.length - 1, 0) * MC.GG; }
     var H = Math.max(sideH(R), sideH(L), 200) + 40, total = 0, notices = 0;
-    M.H = H; M.pos = {}; M.gl = {};
+    M.H = H; M.pos = {}; M.gl = {}; M.gpos = {};
     world.textContent = ''; world.style.height = H + 'px';
     var sv = document.createElementNS(SVGNS, 'svg'); sv.setAttribute('width', MC.W); sv.setAttribute('height', H); sv.setAttribute('aria-hidden', 'true'); world.appendChild(sv);
     function edge(x1, y1, x2, y2, cls, w){ var p = document.createElementNS(SVGNS, 'path'), mx = (x1 + x2) / 2; p.setAttribute('d', 'M' + x1 + ' ' + y1 + ' C' + mx + ' ' + y1 + ' ' + mx + ' ' + y2 + ' ' + x2 + ' ' + y2); p.setAttribute('class', cls); p.setAttribute('stroke-width', w); sv.appendChild(p); }
@@ -1148,7 +1160,7 @@ var VVAuth = (function(){
         var gh = Math.max(g.cats.length, 1) * MC.RH, gy = y + gh / 2, gx = right ? MC.XR + MC.RW + 70 : MC.XR - 70 - MC.GW;
         if (g.fixed) notices += g.cats.length; else total += g.cats.length;
         edge(right ? MC.XR + MC.RW : MC.XR, H / 2, right ? gx : gx + MC.GW, gy, 'e-line', 2);
-        var ge = h('div', 'rmg' + (right ? '' : ' l')); ge.style.left = gx + 'px'; ge.style.top = (gy - 20) + 'px';
+        var ge = h('div', 'rmg' + (right ? '' : ' l')); ge.style.left = gx + 'px'; ge.style.top = (gy - 20) + 'px'; M.gpos[g.id] = { x: gx, y: gy - 20 };
         var gt = h('span'); gt.appendChild(h('b', '', g.label)); gt.appendChild(h('i', '', String(g.cats.length))); ge.appendChild(gt);
         if (!g.fixed) { var ab = hi('button', 'rmadd', 'plus', null, 14); ab.dataset.g = g.id; ab.setAttribute('aria-label', '在「' + g.label + '」新增情境'); ge.appendChild(ab); }
         world.appendChild(ge);
@@ -1195,8 +1207,14 @@ var VVAuth = (function(){
   }
 
   /* 情境卡：每次開啟建立一次，打字時不重畫 */
-  function closePanel(){ M.sel = ''; M.mode = ''; $('mapPanel').hidden = true; markSel(); }
-  function panelStart(label, k){ closeOff(); M.sel = k || ''; markSel(); var p = $('mapPanel'); p.textContent = ''; p.hidden = false; p.setAttribute('aria-label', label); p.scrollTop = 0; return p; }
+  function closePanel(){ M.sel = ''; M.mode = ''; M.dirty = false; $('mapPanel').hidden = true; markSel(); }
+  /* anchor：卡片要貼著誰開（{k: 情境} 或 {g: 分類}；沒有就開在右上角按鈕下面）。內容放完後再定位 */
+  function panelStart(label, k, anchor){
+    closeOff(); M.sel = k || ''; M.anchor = anchor || null; M.dirty = false; markSel();
+    var p = $('mapPanel'); p.textContent = ''; p.hidden = false; p.setAttribute('aria-label', label); p.scrollTop = 0;
+    Promise.resolve().then(placePanel);
+    return p;
+  }
   function panelHead(p, title, st){
     var hd = h('div', 'rmph');
     if (st) hd.appendChild(h('span', 'rml rs-' + st, CHIPT[st]));
@@ -1207,7 +1225,7 @@ var VVAuth = (function(){
   function prow(p, k, v){ var r = h('div', 'rmrow'); r.appendChild(h('span', '', k)); r.appendChild(h('span', '', v)); p.appendChild(r); return r; }
   function field(p, label, el){ p.appendChild(h('span', 'rmlbl', label)); p.appendChild(el); return el; }
   function tarea(label, value, rows, ph){ var t = h('textarea', 'rmin'); t.rows = rows; t.value = value || ''; t.setAttribute('aria-label', label); if (ph) t.placeholder = ph; t.autocomplete = 'off'; t.addEventListener('input', function(){ growTa(t, 0, 320); }); return t; }
-  function insertAt(ta, v){ var s = ta.selectionStart, e = ta.selectionEnd; ta.value = ta.value.slice(0, s) + v + ta.value.slice(e); ta.focus(); ta.selectionStart = ta.selectionEnd = s + v.length; growTa(ta, 0, 320); }
+  function insertAt(ta, v){ M.dirty = true; var s = ta.selectionStart, e = ta.selectionEnd; ta.value = ta.value.slice(0, s) + v + ta.value.slice(e); ta.focus(); ta.selectionStart = ta.selectionEnd = s + v.length; growTa(ta, 0, 320); }
   function varChips(p, ta, vars){
     if (!vars.length) return;
     var row = h('div', 'rmvars');
@@ -1219,7 +1237,7 @@ var VVAuth = (function(){
   function openView(k, show){
     if (S.scn.off[k] || !M.pos[k]) { closePanel(); return; }
     var c = scnInfo(k), isAdmin = !!(S.me && S.me.admin), T = (S.cfg || {}).templates || {};
-    var p = panelStart('情境設定', k); M.mode = 'view';
+    var p = panelStart('情境設定', k, { k: k }); M.mode = 'view';
     panelHead(p, c.name, c.st);
     prow(p, '分類', M.gl[k] || ''); prow(p, '近 7 天', c.cnt + ' 則'); prow(p, '觸發', c.trig);
     if (c.rep) prow(p, '回覆範本', c.rep);
@@ -1258,7 +1276,6 @@ var VVAuth = (function(){
     var ft = h('div', 'rmfoot'); var eb = hi('button', 'btn pri', 'edit', '編輯', 15); ft.appendChild(eb); ft.appendChild(h('span', 'sp'));
     eb.addEventListener('click', function(){ openEdit(k); });
     p.appendChild(ft);
-    if (show) revealNode(k); // 節點被這張卡蓋住時移出來
     if (c.canDel) {
       var db = hi('button', 'btn del', 'trash', '刪除', 15); ft.appendChild(db);
       var dn = h('div', 'rmdel', c.notice ? '刪除後，工具不再發這則通知。' : '刪除後，這類訊息會歸到「其他」，由客服回覆。'); dn.hidden = true; p.appendChild(dn);
@@ -1276,7 +1293,7 @@ var VVAuth = (function(){
   function formErr(p){ var e = h('div', 'rmerr'); e.setAttribute('role', 'alert'); e.hidden = true; p.appendChild(e); return function(t){ e.textContent = t || ''; e.hidden = !t; }; }
   function openNew(gid){
     if (gid) M.group = gid;
-    var p = panelStart('新增情境', ''); M.mode = 'new';
+    var p = panelStart('新增情境', '', gid ? { g: gid } : null); M.mode = 'new';
     panelHead(p, '新增情境');
     var lbl = h('span', 'rmlbl', '分類'); lbl.style.marginTop = '0'; p.appendChild(lbl);
     var gr = h('div', 'rmgroups');
@@ -1304,7 +1321,7 @@ var VVAuth = (function(){
   }
   function openEdit(k){
     var c = scnInfo(k), T = (S.cfg || {}).templates || {};
-    var p = panelStart('編輯情境', k); M.mode = 'edit';
+    var p = panelStart('編輯情境', k, { k: k }); M.mode = 'edit';
     panelHead(p, '編輯情境');
     prow(p, '分類', M.gl[k] || '');
     var name = h('input', 'rmin'); name.type = 'text'; name.maxLength = 30; name.value = c.name; name.setAttribute('aria-label', '情境名稱'); name.autocomplete = 'off'; field(p, '情境名稱', name);
@@ -1377,8 +1394,8 @@ var VVAuth = (function(){
     surf.addEventListener('scroll', function(){ if (!surf.scrollLeft && !surf.scrollTop) return; M.tx -= surf.scrollLeft; M.ty -= surf.scrollTop; surf.scrollLeft = 0; surf.scrollTop = 0; applyXf(); });
     /* 拖完放開不算點擊 */
     surf.addEventListener('click', function(e){
-      if (M.moved) { M.moved = false; return; }
-      var n = e.target.closest('.rmn'); if (n) { openView(n.dataset.k, true); return; }
+      if (M.moved) { M.moved = false; M.skipClose = true; return; } // 拖完放開：不開、也不關情境卡
+      var n = e.target.closest('.rmn'); if (n) { if (M.mode === 'view' && M.sel === n.dataset.k) closePanel(); else openView(n.dataset.k); return; } // 再點一次同一個就收起來
       var a = e.target.closest('.rmadd'); if (a) openNew(a.dataset.g);
     });
     function center(){ var v = stageSize(); return { x: v.w / 2, y: v.h / 2 }; }
@@ -1388,9 +1405,20 @@ var VVAuth = (function(){
     $('scnAdd').addEventListener('click', function(){ if (S.scnApi >= 2) openNew(''); });
     $('offBtn').addEventListener('click', function(e){ e.stopPropagation(); if ($('offPop').hidden) openOff(); else closeOff(); });
     $('cfgTabs').addEventListener('click', function(e){ var b = e.target.closest('button'); if (b) cfgTab(b.dataset.t); });
-    /* 浮窗點別處就關；Esc 關掉最上層的 */
-    document.addEventListener('click', function(e){ var pop = $('offPop'); if (!pop.hidden && !pop.contains(e.target) && e.target.isConnected) closeOff(); });
-    document.addEventListener('keydown', function(e){ if (e.key !== 'Escape' || S.view !== 'cfg') return; if (!$('offPop').hidden) closeOff(); else if (!$('mapPanel').hidden && M.mode === 'view') closePanel(); });
+    /* 浮窗點別處就關（已刪除清單、情境卡都是）；Esc 關掉最上層的。
+       情境卡裡已經打了字還沒存的時候不關，免得點歪一下內容就不見；縮放按鈕、拖曳畫布也不關 */
+    var panel = $('mapPanel');
+    panel.addEventListener('input', function(){ M.dirty = true; });
+    document.addEventListener('click', function(e){
+      var t = e.target, skip = M.skipClose; M.skipClose = false;
+      if (!t.isConnected || !t.closest) return;
+      var pop = $('offPop'); if (!pop.hidden && !pop.contains(t)) closeOff();
+      if (panel.hidden || skip || M.dirty || panel.contains(t) || t.closest('.rmn,.rmadd,#scnAdd,.zm,#mapSnack,#toast')) return;
+      closePanel();
+    });
+    document.addEventListener('keydown', function(e){ if (e.key !== 'Escape' || S.view !== 'cfg') return; if (!$('offPop').hidden) closeOff(); else if (!panel.hidden && !M.dirty) closePanel(); });
+    window.addEventListener('resize', placePanel);
+    if (window.ResizeObserver) new ResizeObserver(placePanel).observe(panel); // 卡片內容變高變矮時重新對位
   })();
 
   /* ---------- 紀錄 ---------- */
