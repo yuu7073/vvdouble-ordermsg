@@ -15,7 +15,7 @@ const SHOPLINE_TOKEN = defineSecret("SHOPLINE_TOKEN"); // 與官網批次中心�
 const ANTHROPIC_KEY = defineSecret("ANTHROPIC_KEY"); // 與官網批次中心共用；AI 判讀用
 admin.initializeApp();
 
-const VERSION = "2026-12-20c";
+const VERSION = "2026-12-20d";
 const RULES_V = 17; // 判斷規則改版時加一：還沒處理的訊息會用新規則重新判一次
 const SL = "https://open.shopline.io/v1";
 const TOOL = "ordermsg";
@@ -77,10 +77,10 @@ function lastCustomerTurn(thread) {
   const pub = thread.filter((m) => !m.note);
   let i = 0; let after = "";
   while (i < pub.length && pub[i].byMerchant) { after = pub[i].text || after; i++; }
-  const parts = []; const texts = []; let hasImage = false, at = "";
-  while (i < pub.length && !pub[i].byMerchant) { const m = pub[i]; if (!at) at = m.at; if (m.type === "image") hasImage = true; if (m.text) texts.unshift(m.text); parts.unshift({ type: m.type, text: m.text || "" }); i++; }
+  const parts = []; const texts = []; let hasImage = false, at = "", imgs = 0;
+  while (i < pub.length && !pub[i].byMerchant) { const m = pub[i]; if (!at) at = m.at; if (isImg(m)) { hasImage = true; imgs++; } if (m.text) texts.unshift(m.text); parts.unshift({ type: m.type, text: m.text || "" }); i++; }
   const prev = i < pub.length ? (pub[i].text || "") : "";
-  return parts.length ? { text: texts.join("\n"), parts, hasImage, prev, after, at, history: historyOf(pub.slice(i + 1)) } : null;
+  return parts.length ? { text: texts.join("\n"), parts, hasImage, imgs, prev, after, at, history: historyOf(pub.slice(i + 1)) } : null;
 }
 const TAB = "退貨退款";
 
@@ -176,33 +176,37 @@ async function listConversations(page) {
   if (r.status !== 200) throw new Error("Shopline 讀取對話失敗（" + r.status + "）");
   return r.body || {};
 }
+// 訊息附的圖片：只認 Shopline 自己圖床的網址，其他一律不帶到畫面上。網址不存進資料庫，每次都是現讀
+const IMG_OK = /^https:\/\/img\.shoplineapp\.com\/media\/image_clips\/[0-9a-f]{24}\/[A-Za-z0-9._-]{1,40}(?:\?[A-Za-z0-9=&_.%-]{0,160})?$/;
+function imgOf(m) { const a = (m && m.attachment) || {}; const u = String(a.image_url || ""); return a.type === "image" && IMG_OK.test(u) ? u : ""; }
+const isImg = (m) => m.type === "image" || !!m.att; // 只傳圖，或文字連同圖片一起傳
 async function getThread(convId, limit) {
   const r = await slFetch(`/conversations/${encodeURIComponent(convId)}/messages?platform=order_messages&limit=${limit || 12}`);
   if (r.status !== 200) throw new Error("Shopline 讀取訊息失敗（" + r.status + "）");
   return ((r.body || {}).items || []).map((it) => {
     const m = it.message || {};
     const c = m.content || {};
-    return { id: it.id, note: it.type === "note", byMerchant: m.sender_type !== "User", at: m.created_at || "", type: c.text ? "text" : "image", text: c.text || "" };
+    return { id: it.id, note: it.type === "note", byMerchant: m.sender_type !== "User", at: m.created_at || "", type: c.text ? "text" : "image", text: c.text || "", img: imgOf(m), att: !!m.attachment };
   }).sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0)); // 由新到舊
 }
 // 客人最後連續傳的幾則（中間沒有店家回覆）合起來判斷
 function trailingCustomer(thread) {
-  const texts = [], parts = []; let hasImage = false, lastId = "", prev = "";
+  const texts = [], parts = []; let hasImage = false, lastId = "", prev = "", imgs = 0;
   let older = [];
   const pub = thread.filter((m) => !m.note);
   for (let i = 0; i < pub.length; i++) { // 由新到舊
     const m = pub[i];
     if (m.byMerchant) { prev = m.text || ""; older = pub.slice(i + 1); break; }
     if (!lastId) lastId = m.id;
-    if (m.type === "image") hasImage = true;
+    if (isImg(m)) { hasImage = true; imgs++; }
     if (m.text) texts.unshift(m.text);
     parts.unshift({ type: m.type, text: m.text || "" });
   }
-  return { text: texts.join("\n"), hasImage, lastId, parts, prev, history: historyOf(older) };
+  return { text: texts.join("\n"), hasImage, imgs, lastId, parts, prev, history: historyOf(older) };
 }
 // 這次發話之前的最近幾則（由舊到新），給 AI 當前文；只留誰說的和文字
 function historyOf(olderNewestFirst) {
-  return (olderNewestFirst || []).slice(0, 6).reverse().map((m) => ({ who: m.byMerchant ? "客服" : "客人", text: m.text || (m.type === "image" ? "（圖片）" : "") })).filter((m) => m.text);
+  return (olderNewestFirst || []).slice(0, 6).reverse().map((m) => ({ who: m.byMerchant ? "客服" : "客人", text: m.text ? m.text + (m.att ? "（附圖片）" : "") : (isImg(m) ? "（圖片）" : "") })).filter((m) => m.text);
 }
 const baseOf = (tr) => C.classifyTurn({ parts: tr.parts, prev: tr.prev });
 async function getOrder(orderId) {
@@ -500,7 +504,7 @@ async function runScan(by) {
   const state = await getStates(all.map((it) => it.id));
   let _rows = null; const lazyRows = async () => { if (!_rows) _rows = await sheetRows(cfg.sheetId); return _rows; };
   const out = { checked: 0, sent: 0, dry: 0, human: 0, skip: 0, failed: 0, recorded: 0, notified: 0, pendingNotice: 0 };
-  let threadBudget = 45, aiLeft = MAX_AI_PER_SCAN;
+  let threadBudget = 45, aiLeft = MAX_AI_PER_SCAN, imgBudget = 30;
   for (const it of all) {
     const lm = it.last_message;
     const st = state[it.id] || null;
@@ -511,7 +515,13 @@ async function runScan(by) {
     // AI 上次沒回應的，隔一輪再問（有次數上限）
     const aiRetry = cfg.ai && same && !!st.aiErr && (st.aiTry || 0) < MAX_AI_TRY;
     const redo = (same && String(st.rv) !== RV) || catchUp || aiRetry; // 規則改版後重判，不重複記紀錄
-    if (st && st.lastMsgId === lm.id && !redo) continue; // 這一則已經看過
+    if (st && st.lastMsgId === lm.id && !redo) { // 這一則已經看過
+      // 舊紀錄沒有圖片張數：只補張數，不重判、不重回
+      if (st.img === undefined && !settled && st.act !== "skip" && imgBudget > 0) {
+        try { imgBudget--; const t0 = trailingCustomer(await getThread(it.id, 12)); await db().ref(`/ordermsg/state/${it.id}/img`).set(t0.imgs || 0); } catch (e) {}
+      }
+      continue;
+    }
     const ref = db().ref(`/ordermsg/state/${it.id}`);
     const keep = st && st.lastTpl ? { lastTpl: st.lastTpl, lastTplAt: st.lastTplAt || 0 } : {};
     if (st && st.thanked) keep.thanked = true;
@@ -579,7 +589,7 @@ async function runScan(by) {
       }
     }
     out[act]++;
-    await ref.set(Object.assign({ lastMsgId: lm.id, custMsgId: (tr && tr.lastId) || lm.id, under: !fromCustomer, msgAt: lm.created_at || "", cat: p.cat, baseCat: g.eff.cat, ruleCat: base.cat, bank: !!base.bank, bankWhy: p.bankWhy || "", bankAsk: p.bankAsk || "", noMethod: !!p.noMethod, urgent: !!base.urgent, rv: RV, act, rec: rec || prevRec || "", at: Date.now(), orderNumber: it.order_number || "" }, keep, aiState(ai, g, aiTry, labels, AIV)));
+    await ref.set(Object.assign({ lastMsgId: lm.id, custMsgId: (tr && tr.lastId) || lm.id, under: !fromCustomer, msgAt: lm.created_at || "", cat: p.cat, baseCat: g.eff.cat, ruleCat: base.cat, bank: !!base.bank, bankWhy: p.bankWhy || "", bankAsk: p.bankAsk || "", noMethod: !!p.noMethod, urgent: !!base.urgent, img: tr ? tr.imgs || 0 : (lm.type === "image" ? 1 : 0), rv: RV, act, rec: rec || prevRec || "", at: Date.now(), orderNumber: it.order_number || "" }, keep, aiState(ai, g, aiTry, labels, AIV)));
     if (!redo || act === "sent" || act === "failed" || (rec && rec !== "exists")) await addLog(Object.assign({ src: "scan", convId: it.id, orderNumber: it.order_number || "", cat: p.cat, act, rec, op, tpl: act === "sent" ? p.tpl : "", msgAt: lm.created_at || "", by: by || "排程", status }, ai && !ai.err ? { ai: ai.cat, aiSame: !!g.same, rule: base.cat } : {}, g.use ? { aiUse: 1 } : {}, ai && ai.err ? { aiErr: 1 } : {}));
   }
   // 助理在報表勾了「已退款」→ 通知客人
@@ -641,19 +651,20 @@ exports.ordermsg = onRequest(
             let fromCustomer = lm.sender_type === "User";
             const st0 = state[it.id] || null;
             const st = st0 && st0.lastMsgId === lm.id ? st0 : null;
-            let text = lm.value || "", under = false;
+            let text = lm.value || "", under = false, img = st && st.img ? st.img : 0;
+            if (lm.type === "image") { if (/^https?:\/\/\S+$/.test(String(text).trim())) text = ""; if (!img && fromCustomer) img = 1; }
             if (!fromCustomer && st && st.under && st.act !== "sent" && st.act !== "handled" && st.act !== "merchant") {
               // 最後一則是內部備註，底下那則客人訊息還沒回 → 當成待處理
-              try { const tr = trailingCustomer(await getThread(it.id, 12)); if (tr.text || tr.hasImage) { fromCustomer = true; under = true; text = tr.text; } } catch (e) {}
+              try { const tr = trailingCustomer(await getThread(it.id, 12)); if (tr.text || tr.hasImage) { fromCustomer = true; under = true; text = tr.text; img = tr.imgs || 0; } } catch (e) {}
             }
-            const o = { id: it.id, orderId: it.order_id || it.id, orderNumber: it.order_number || "", at: lm.created_at || "", msgId: lm.id || "", fromCustomer, under, type: under ? "text" : (lm.type || "text"),
+            const o = { id: it.id, orderId: it.order_id || it.id, orderNumber: it.order_number || "", at: lm.created_at || "", msgId: lm.id || "", fromCustomer, under, img: fromCustomer ? img : 0, type: under ? "text" : (lm.type || "text"),
               text: fromCustomer ? maskDigits(text) : String(text), cat: "", label: "", mode: "", why: "", auto: false, reply: "", tpl: "", op: "", act: st ? st.act : "", rec: st ? (st.rec || "") : "", manual: !!(st && st.manual) };
             if (!fromCustomer) return o;
             const done = st && (st.act === "sent" || st.act === "handled");
             let base, full = false;
             if (st && st.cat) base = { cat: st.cat, bank: st.bank };
             else { // 排程還沒看過的：自己讀對話，連續留的幾則、客服上一句都算進去
-              try { const tr = trailingCustomer(await getThread(it.id, 12)); base = baseOf(tr); if (tr.text) text = tr.text; full = true; } catch (e) { base = classify({ type: lm.type, text: lm.value }); }
+              try { const tr = trailingCustomer(await getThread(it.id, 12)); base = baseOf(tr); if (tr.text) text = tr.text; o.img = tr.imgs || o.img; full = true; } catch (e) { base = classify({ type: lm.type, text: lm.value }); }
             }
             const sub = { ship_preorder: "ship_time", cancel_ok: "cancel", cancel_no: "cancel", cancel_done: "cancel", refund_wait: "refund_status", refund_done: "refund_status", bank_ask: "refund_method" };
             if (sub[base.cat]) base = { cat: sub[base.cat], bank: base.bank };
@@ -691,7 +702,7 @@ exports.ordermsg = onRequest(
               }),
             };
           }
-          return res.json({ ok: true, order, thread: th.map((m) => ({ at: m.at, note: m.note, byMerchant: m.byMerchant, type: m.type, text: m.byMerchant ? m.text : maskDigits(m.text) })) });
+          return res.json({ ok: true, order, thread: th.map((m) => ({ at: m.at, note: m.note, byMerchant: m.byMerchant, type: m.type, text: m.byMerchant ? m.text : maskDigits(m.text), img: m.img || "", att: !!m.att })) });
         }
 
         // 送出一則回覆（op=cancel：先取消訂單再回覆，取消前後端會再確認一次訂單狀態）
