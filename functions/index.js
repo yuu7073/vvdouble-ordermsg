@@ -15,8 +15,8 @@ const SHOPLINE_TOKEN = defineSecret("SHOPLINE_TOKEN"); // 與官網批次中心�
 const ANTHROPIC_KEY = defineSecret("ANTHROPIC_KEY"); // 與官網批次中心共用；AI 判讀用
 admin.initializeApp();
 
-const VERSION = "2026-12-20e";
-const RULES_V = 17; // 判斷規則改版時加一：還沒處理的訊息會用新規則重新判一次
+const VERSION = "2026-12-23a";
+const RULES_V = 18; // 判斷規則改版時加一：還沒處理的訊息會用新規則重新判一次
 const SL = "https://open.shopline.io/v1";
 const TOOL = "ordermsg";
 const MAX_AUTO_PER_SCAN = 20;
@@ -127,10 +127,12 @@ function customForAI(cfg) {
   const scn = (cfg && cfg.scn) || {}, cu = scn.custom || {};
   return Object.keys(cu).filter((id) => isCustomKey(id) && cu[id] && !(scn.off || {})[id]).map((id) => [id, cu[id].name + "。客人會說：" + cu[id].trig]);
 }
+// 新增的範本在資料庫裡還沒有那一欄時，用預設內容；存過（就算清空）就照資料庫的
+function withTplDefault(t) { const out = Object.assign({}, t || {}); Object.keys(C.TPL_DEFAULT).forEach((k) => { if (out[k] === undefined || out[k] === null) out[k] = C.TPL_DEFAULT[k]; }); return out; }
 async function loadConfig() {
   const [s, scn] = await Promise.all([db().ref("/ordermsg/config").get(), loadScn()]);
   const c = s.exists() ? s.val() : {};
-  return { live: c.live === true, record: c.record === true, sheetId: c.sheetId || "", auto: c.auto || {}, templates: c.templates || {}, remindDay: remindDayOf(c.remindDay),
+  return { live: c.live === true, record: c.record === true, sheetId: c.sheetId || "", auto: c.auto || {}, templates: withTplDefault(c.templates), remindDay: remindDayOf(c.remindDay),
     shipDays: shipDaysOf(c.shipDays), openers: C.listOf(c.openers), closers: C.listOf(c.closers), ai: c.ai !== false, scn };
 }
 // 給畫面用的設定：類別名稱套上改過的名字，自訂情境併進類別、群組、可改分類的清單
@@ -159,7 +161,8 @@ function cleanConfig(b, before) {
   if (m) out.sheetId = m[1];
   const au = b.auto == null ? before.auto || {} : b.auto, tp = b.templates == null ? before.templates || {} : b.templates;
   AUTO_KEYS().forEach((k) => { out.auto[k] = !!au[k]; });
-  Object.keys(TEMPLATES).forEach((k) => { out.templates[k] = norm(tp[k]).slice(0, 3000); });
+  // 送來的範本裡沒有的新範本（畫面是舊的、或根本沒送）：留原本的，不要洗成空白
+  Object.keys(TEMPLATES).forEach((k) => { out.templates[k] = norm(tp[k] === undefined && C.TPL_DEFAULT[k] !== undefined ? (before.templates || {})[k] : tp[k]).slice(0, 3000); });
   return out;
 }
 
@@ -211,7 +214,8 @@ function historyOf(olderNewestFirst) {
 }
 const baseOf = (tr) => C.classifyTurn({ parts: tr.parts, prev: tr.prev });
 async function getOrder(orderId) {
-  const r = await slFetch(`/orders/${encodeURIComponent(orderId)}`);
+  let r = await slFetch(`/orders/${encodeURIComponent(orderId)}`);
+  if (r.status === 429 || r.status >= 500) { await new Promise((ok) => setTimeout(ok, 900)); r = await slFetch(`/orders/${encodeURIComponent(orderId)}`); } // Shopline 一時忙：等一下再讀一次
   return r.status === 200 ? r.body : null;
 }
 // 問出貨時間的，讀訂單內容分成現貨／預購／轉人工
@@ -348,11 +352,17 @@ async function decide(base, it, cfg, lazyRows, st, text, opt) {
   if (cat === "bank_check") vars = { "問題": bankAsk }; // 回覆只講哪裡對不上，不重複客人的帳號
   // 39 折以下、貼身衣物：第一次說明不提供退貨；客人再要求（已回過一次）就照一般退貨
   let holdWhy = "", flag = "";
-  if (cat === "return_no") cat = (st && st.baseCat) || "return_ask"; // 從紀錄讀回來的：用原本的類別重新判斷
-  if ((cat === "return_ask" || cat === "return_form") && !(st && st.noReturn)) {
+  if (cat === "return_no" || cat === "return_store" || cat === "return_late") cat = (st && st.baseCat) || "return_ask"; // 從紀錄讀回來的：用原本的類別重新判斷
+  if (cat === "return_ask" || cat === "return_form") {
     try {
-      const o = await getOrder(oid); const nr = o ? C.nonReturnable(o) : null;
-      if (nr && nr.list.length) {
+      const o = await getOrder(oid);
+      if (!o || !o.order_delivery) throw new Error("no order"); // 讀不到訂單就不能確認能不能退：不自動回，給客服看
+      // 門市買的、取貨超過 7 天的：不走線上退貨（不給申請表、不登記報表），改回說明的範本
+      const inFlow = st && (st.lastTpl === "return_form" || st.lastTpl === "return_guide") ? st.lastTplAt || 0 : 0;
+      const rb = o ? C.returnBlock(o, Date.parse((it.last_message || {}).created_at || "") || Date.now(), inFlow) : null;
+      const nr = !rb && o && !(st && st.noReturn) ? C.nonReturnable(o) : null;
+      if (rb) { cat = rb.kind === "store" ? "return_store" : "return_late"; vars = rb.vars; flag = rb.kind === "store" ? "門市訂單" : "超過鑑賞期"; }
+      else if (nr && nr.list.length) {
         flag = nr.list.map((x) => x.flag).filter((x, i, a) => a.indexOf(x) === i).join("、");
         if (nr.all) { cat = "return_no"; vars = { "不可退品項": nr.list.map((x) => x.title).join("\n") }; }
         else holdWhy = "訂單裡有不提供退貨的商品：" + nr.list.map((x) => x.title + "（" + x.why + "）").join("、") + "；看客人要退哪件";

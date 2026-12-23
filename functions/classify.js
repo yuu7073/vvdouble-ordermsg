@@ -12,6 +12,8 @@ const CATS = {
   return_form:   { label: "退貨申請", mode: "reply", tpl: "return_guide" },
   return_ask:    { label: "詢問退貨", mode: "reply", tpl: "return_form" },
   return_no:     { label: "不提供退貨的商品", mode: "reply", tpl: "return_no" },
+  return_store:  { label: "退貨・門市訂單", mode: "reply", tpl: "return_store" },
+  return_late:   { label: "退貨・超過鑑賞期", mode: "reply", tpl: "return_late" },
   return_other:  { label: "退貨後續", mode: "human" },
   return_sent:   { label: "已寄回", mode: "reply", tpl: "return_sent" },
   sent_bank:     { label: "已寄回＋退款資料", mode: "reply", tpl: "return_sent" },
@@ -53,6 +55,8 @@ const TEMPLATES = {
   return_form:  "退貨申請表（請客人提供品項、數量、原因、退款方式）",
   return_guide: "退貨寄回說明　可用 [已填退款方式] [未填退款方式]",
   return_no:    "訂單商品都是 39 折以下或貼身衣物：第一次說明不提供退貨（客人再要求就照一般退貨）　可用 {不可退品項}",
+  return_store: "門市買的訂單來問退貨：說明門市售出不提供退換貨　可用 {訂單編號}",
+  return_late:  "取貨超過 7 天才來問退貨：說明已超過鑑賞期　可用 {取件日} {鑑賞期到}",
   modify:       "訂單無法修改",
   ship_time:    "出貨時間（現貨訂單）　可用 {出貨天數}",
   ship_preorder: "出貨時間（含預購商品的訂單）可用 {預購品項} {預計出貨日}",
@@ -77,12 +81,17 @@ const TEMPLATES = {
 };
 
 // 範本短名（回覆區的快速切換用）
-const TPL_SHORT = { return_no: "不提供退貨", thanks: "不會", keep_order: "好的謝謝", bank_recheck: "請確認匯款資料", pickup_remind: "取件提醒", overdue_notice: "逾期未取退回", return_sent: "已寄回收到", refund_method: "退款方式已登記", bank_ask: "請提供匯款帳戶", cancel_done: "訂單已取消", refund_ack: "已收到匯款資料", defect: "瑕疵請提供照片", cancel_ok: "已幫您取消", cancel_no: "已出貨無法取消", return_form: "退貨申請表", return_guide: "寄回說明", modify: "無法修改訂單", ship_time: "現貨出貨", ship_preorder: "預購出貨", refund_wait: "退款處理中", refund_done: "已退款", refund_card: "退刷通知", refund_credit: "購物金通知", refund_bank: "匯款通知" };
+// 新增的範本第一次上線時資料庫裡還沒有內容：用這裡的預設（照客服實際回覆的寫法），之後在畫面上改過就用改過的
+const TPL_DEFAULT = {
+  return_store: "DEAR 非常抱歉，這邊與您說明\n此訂單{訂單編號}\n是您在門市購買的商品\n門市售出是無提供退換貨的 > <\n謝謝您",
+  return_late: "DEAR 非常抱歉，小編這邊查詢 您已於{取件日}取件完成\n七日鑑賞期是至{鑑賞期到} 目前已超過七日鑑賞期\n是無法申請退貨的 😢😢",
+};
+const TPL_SHORT = { return_store: "門市不提供退換", return_late: "已超過鑑賞期", return_no: "不提供退貨", thanks: "不會", keep_order: "好的謝謝", bank_recheck: "請確認匯款資料", pickup_remind: "取件提醒", overdue_notice: "逾期未取退回", return_sent: "已寄回收到", refund_method: "退款方式已登記", bank_ask: "請提供匯款帳戶", cancel_done: "訂單已取消", refund_ack: "已收到匯款資料", defect: "瑕疵請提供照片", cancel_ok: "已幫您取消", cancel_no: "已出貨無法取消", return_form: "退貨申請表", return_guide: "寄回說明", modify: "無法修改訂單", ship_time: "現貨出貨", ship_preorder: "預購出貨", refund_wait: "退款處理中", refund_done: "已退款", refund_card: "退刷通知", refund_credit: "購物金通知", refund_bank: "匯款通知" };
 
 // 分類群組（畫面左側用）
 const GROUPS = [
   { key: "ship", label: "出貨", cats: ["ship_time", "ship_preorder", "ship_other"] },
-  { key: "return", label: "退貨退款", cats: ["return_ask", "return_no", "return_form", "return_sent", "sent_bank", "return_progress", "return_other", "refund_method", "bank_ask", "refund_info", "bank_check", "refund_status", "refund_wait", "refund_done"] },
+  { key: "return", label: "退貨退款", cats: ["return_ask", "return_no", "return_store", "return_late", "return_form", "return_sent", "sent_bank", "return_progress", "return_other", "refund_method", "bank_ask", "refund_info", "bank_check", "refund_status", "refund_wait", "refund_done"] },
   { key: "order", label: "訂單異動", cats: ["cancel", "cancel_part", "cancel_ok", "cancel_no", "cancel_done", "keep_order", "modify", "address", "deadline", "price", "invoice"] },
   { key: "product", label: "商品", cats: ["product", "size_q", "defect", "exchange"] },
   { key: "misc", label: "其他", cats: ["multi", "answer", "after_notice", "urge", "member", "english", "image", "other", "thanks", "closing"] },
@@ -91,7 +100,7 @@ const METHOD_TPL = { "退刷": "refund_card", "購物金": "refund_credit", "匯
 
 // 回覆規則圖（設定頁）：分類的左右位置、順序，以及每一類「看什麼」的說明
 const MAP = [
-  { key: "return", label: "退貨退款", side: "R", cats: ["return_ask", "return_no", "return_form", "return_sent", "sent_bank", "refund_method", "bank_ask", "refund_info", "bank_check", "refund_wait", "refund_done", "refund_status", "return_progress", "return_other"] },
+  { key: "return", label: "退貨退款", side: "R", cats: ["return_ask", "return_no", "return_store", "return_late", "return_form", "return_sent", "sent_bank", "refund_method", "bank_ask", "refund_info", "bank_check", "refund_wait", "refund_done", "refund_status", "return_progress", "return_other"] },
   { key: "order", label: "訂單異動", side: "R", cats: ["cancel_ok", "cancel_no", "cancel_done", "keep_order", "modify", "cancel", "cancel_part", "address", "deadline", "price", "invoice"] },
   { key: "ship", label: "出貨", side: "L", cats: ["ship_time", "ship_preorder", "ship_other"] },
   { key: "product", label: "商品", side: "L", cats: ["defect", "product", "size_q", "exchange"] },
@@ -99,7 +108,8 @@ const MAP = [
   { key: "notice", label: "工具主動發", side: "L", fixed: true, cats: ["pickup_remind", "overdue_notice", "refund_notice"] },
 ];
 const DESC = {
-  return_ask: "客人問怎麼退、說想退貨", return_no: "訂單全是特價品或貼身衣物，第一次問退貨", return_form: "客人給了退貨資料，登記報表；沒寫退款方式先提醒",
+  return_ask: "客人問怎麼退、說想退貨", return_no: "訂單全是特價品或貼身衣物，第一次問退貨",
+  return_store: "門市買的訂單（實體商店取貨）來問退貨或給退貨資料", return_late: "取貨超過 7 天才來問退貨或給退貨資料", return_form: "客人給了退貨資料，登記報表；沒寫退款方式先提醒",
   return_sent: "客人說寄出了或傳收據", sent_bank: "已寄出又給退款資料，登記報表", refund_method: "客人選購物金或退刷，登記報表", bank_ask: "客人選匯款但沒給帳戶",
   refund_info: "客人給匯款帳戶，檢查後登記報表", bank_check: "銀行和代碼對不上、帳號位數不對，不登記", refund_wait: "問退款進度，報表上還沒退款", refund_done: "問退款進度，報表上已退款",
   refund_status: "問退款進度，報表查不到這張訂單", return_progress: "問退貨包裹收到了沒", return_other: "其他退貨之後的事",
@@ -340,7 +350,7 @@ function withContext(base, text, prev, hasImage) {
   return base;
 }
 
-const FAMILY = { keep_order: "modify", sent_bank: "return", ship_time: "ship", ship_other: "ship", return_ask: "return", return_no: "return", return_form: "return", return_sent: "return", return_other: "return", return_progress: "return",
+const FAMILY = { keep_order: "modify", sent_bank: "return", ship_time: "ship", ship_other: "ship", return_ask: "return", return_no: "return", return_store: "return", return_late: "return", return_form: "return", return_sent: "return", return_other: "return", return_progress: "return",
   refund_info: "return", refund_method: "return", refund_status: "refund", cancel: "cancel", modify: "modify", product: "product", defect: "defect", other: "other" };
 
 // 一次客人發話（可能連續留了好幾則）→ 類別
@@ -420,7 +430,7 @@ function fill(text, vars) {
 
 // 開頭、結尾輪替：同一個範本每次稍微不一樣。同一則訊息（seed 相同）結果固定，畫面看到的就是會送出的
 const INFO_TPL = ["return_guide", "refund_ack", "refund_method", "return_sent"]; // 客人剛提供資料的回覆，才會用「感謝您的回覆」這類結尾
-const NO_VARY = ["thanks", "keep_order"];
+const NO_VARY = ["thanks", "keep_order", "return_store", "return_late"]; // 說明不能退的，照範本原樣，不換開頭、不加結尾
 const NO_CLOSER = ["defect", "cancel_no"]; // 道歉、無法取消這種，結尾不加「謝謝您」
 const listOf = (v) => (Array.isArray(v) ? v : String(v || "").split("\n")).map((x) => norm(x)).filter(Boolean).slice(0, 8);
 function hash(s) { let h = 2166136261; for (const ch of String(s)) { h ^= ch.codePointAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
@@ -529,6 +539,21 @@ function sheetRow(arr, rowNumber) {
 //   訂單上「price」是原價、「item_price」是實際售價；門市手動單（CustomProduct）和加購品看不出原價，不判斷折數
 const INTIMATE = /內衣|內著|內褲|胸罩|bra\b|bra\s*top|bratop|安全褲/i;
 const dollars = (m) => (m && typeof m === "object" ? Number(m.dollars != null ? m.dollars : (m.cents || 0) / 100) : Number(m) || 0);
+// 這張訂單能不能走線上退貨：門市買的不行；取貨超過 7 天（鑑賞期）不行。回傳 null＝沒有這兩種狀況
+// 鑑賞期：取貨日＋7 天當天還算（12/21 取貨 → 到 12/28）。只認 Shopline 上的取貨時間，沒有取貨時間的（宅配等）不判斷
+// inFlowAt：這張訂單之前送出退貨申請表／寄回說明的時間；那時候還在鑑賞期內，就當作客人是在期限內申請的
+const DAY_MS = 86400000, dayNo = (ms) => Math.floor((ms + 8 * 3600000) / DAY_MS);
+function returnBlock(order, msgAt, inFlowAt) {
+  const o = order || {}, d = o.order_delivery || {};
+  const name = norm((d.name_translations || {})["zh-hant"] || "");
+  if (d.platform === "shop_crm" || /實體(?:商店|店面)取貨/.test(name) || /^線下門市/.test(norm(o.order_remarks))) return { kind: "store", vars: { "訂單編號": String(o.order_number || "") } };
+  const got = Date.parse(d.collected_at || "");
+  if (!got) return null;
+  const until = dayNo(got) + 7, at = Number(msgAt) || Date.now();
+  if (dayNo(at) <= until) return null;
+  if (inFlowAt && dayNo(Number(inFlowAt)) <= until) return null;
+  return { kind: "late", vars: { "取件日": mdTaipei(d.collected_at), "鑑賞期到": mdTaipei(new Date(got + 7 * DAY_MS).toISOString()) } };
+}
 function nonReturnable(order) {
   const items = ((order || {}).subtotal_items || []).filter((it) => it && Number(it.quantity || 1) > 0);
   const list = [];
@@ -591,4 +616,4 @@ function plan(cat, cfg, vars, seed) {
 // 客服可以手動改成的類別（工具自己會再細分現貨／預購、可取消／已出貨…）
 const BASE_CATS = ["ship_time", "ship_other", "return_ask", "return_form", "return_sent", "refund_method", "return_other", "refund_status", "refund_info", "cancel", "cancel_part", "modify", "address", "deadline", "price", "invoice", "product", "size_q", "defect", "exchange", "answer", "after_notice", "urge", "member", "english", "image", "other", "thanks", "closing"];
 
-module.exports = { CATS, TEMPLATES, TPL_SHORT, GROUPS, MAP, DESC, GUARDS, GUARD_NOTE, isGuardSw, guardOn, isHand, catOf, labelOf, isOff, catTpls, METHOD_TPL, BASE_CATS, NOTICE_LABEL, isUrgent, noticeOf, noticeText, mdTaipei, classify, classifyTurn, withContext, pickRefundMethod, plan, resolveShip, resolveCancel, parseReturn, sheetRow, refundLookup, nonReturnable, pendingNotices, noticePlan, fill, vary, listOf, bankCheck, half, hasTagLine, LINE_TAGS, maskDigits, norm };
+module.exports = { CATS, TEMPLATES, TPL_SHORT, TPL_DEFAULT, returnBlock, GROUPS, MAP, DESC, GUARDS, GUARD_NOTE, isGuardSw, guardOn, isHand, catOf, labelOf, isOff, catTpls, METHOD_TPL, BASE_CATS, NOTICE_LABEL, isUrgent, noticeOf, noticeText, mdTaipei, classify, classifyTurn, withContext, pickRefundMethod, plan, resolveShip, resolveCancel, parseReturn, sheetRow, refundLookup, nonReturnable, pendingNotices, noticePlan, fill, vary, listOf, bankCheck, half, hasTagLine, LINE_TAGS, maskDigits, norm };
