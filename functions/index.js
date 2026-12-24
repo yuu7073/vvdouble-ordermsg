@@ -15,7 +15,7 @@ const SHOPLINE_TOKEN = defineSecret("SHOPLINE_TOKEN"); // 與官網批次中心�
 const ANTHROPIC_KEY = defineSecret("ANTHROPIC_KEY"); // 與官網批次中心共用；AI 判讀用
 admin.initializeApp();
 
-const VERSION = "2026-12-23a";
+const VERSION = "2026-12-24a";
 const RULES_V = 18; // 判斷規則改版時加一：還沒處理的訊息會用新規則重新判一次
 const SL = "https://open.shopline.io/v1";
 const TOOL = "ordermsg";
@@ -663,11 +663,16 @@ exports.ordermsg = onRequest(
     if (!user) return res.status(401).json({ error: "請先登入" });
     if (!user.admin && !user.tools[TOOL]) return res.status(403).json({ error: "這個帳號沒有這個工具的權限" });
     const adminOnly = () => { if (!user.admin) { const e = new Error("只有管理者可以操作"); e.code = 403; throw e; } };
+    // 「開關與報表」那一頁：管理者，或管理者開了權限的帳號（/ordermsg/perm/<uid>/config）。規則圖上的自動回覆開關不在這個權限裡
+    const canConfig = async () => user.admin || ((await db().ref("/ordermsg/perm/" + user.uid + "/config").get()).val() === true);
+    const configOnly = async () => { if (!(await canConfig())) { const e = new Error("這個帳號不能改這一頁的設定"); e.code = 403; throw e; } };
+    // 有這個工具權限、但不是管理者的帳號
+    const toolUsers = async () => { const all = (await db().ref("/tools/roles").get()).val() || {}; return Object.keys(all).filter((u) => all[u] && !all[u].admin && !all[u].disabled && (all[u].tools || {})[TOOL]).map((u) => ({ uid: u, email: all[u].email || "", name: all[u].name || "" })); };
 
     try {
       switch (action) {
         case "me":
-          return res.json({ ok: true, user: { email: user.email, name: user.name, admin: user.admin } });
+          return res.json({ ok: true, user: { email: user.email, name: user.name, admin: user.admin, canConfig: await canConfig() } });
 
         // 對話列表：內容即時向 Shopline 讀，不存資料庫
         case "list": {
@@ -1027,19 +1032,37 @@ exports.ordermsg = onRequest(
         }
 
         case "saveConfig": {
-          adminOnly();
+          await configOnly();
           // 舊版頁面會把範本和自動回覆整包送回來，可能蓋掉別人剛在規則圖上改的內容，所以只收新版頁面的存檔
           if (body.v !== 2) return res.status(409).json({ error: "這個頁面是舊版，請重新整理後再存" });
           const before = await loadConfig();
-          const c = cleanConfig(body.config || {}, before);
+          let inCfg = body.config || {};
+          // 不是管理者：只收這一頁上的六個欄位，其他（各情境的自動回覆、範本、AI 把關、出貨天數）照原本的不動
+          if (!user.admin) { const only = {}; ["live", "record", "remindDay", "sheetId", "openers", "closers"].forEach((k) => { if (inCfg[k] !== undefined) only[k] = inCfg[k]; }); inCfg = only; }
+          const c = cleanConfig(inCfg, before);
           await db().ref("/ordermsg/config").set(Object.assign(c, { updatedAt: Date.now(), updatedBy: user.email }));
           await addLog({ convId: "", orderNumber: "", cat: "", act: c.live && !before.live ? "config-live" : "config", by: user.email, status: 0 });
           return res.json(configView(await loadConfig()));
         }
 
+        // 「開關與報表」的權限：列出可以用這個工具的帳號、誰開了權限（管理者）
+        case "permList": {
+          adminOnly();
+          const us = await toolUsers(); const pm = (await db().ref("/ordermsg/perm").get()).val() || {};
+          return res.json({ ok: true, users: us.map((u) => Object.assign(u, { config: !!(pm[u.uid] && pm[u.uid].config === true) })) });
+        }
+        case "permSet": {
+          adminOnly();
+          const us = await toolUsers(); const u = us.find((x) => x.uid === String(body.uid || ""));
+          if (!u) return res.status(400).json({ error: "找不到這個帳號" });
+          await db().ref("/ordermsg/perm/" + u.uid).set(body.config === true ? { config: true, email: u.email, by: user.email, at: Date.now() } : null);
+          await addLog({ convId: "", orderNumber: "", cat: "", key: u.email, act: body.config === true ? "perm-on" : "perm-off", by: user.email, status: 0 });
+          return res.json({ ok: true, uid: u.uid, config: body.config === true });
+        }
+
         // 檢查報表連不連得上（管理者）
         case "sheetCheck": {
-          adminOnly();
+          await configOnly();
           const cfg = await loadConfig();
           const email = await serviceEmail();
           if (!cfg.sheetId) return res.json({ ok: true, email, connected: false, why: "還沒設定報表" });

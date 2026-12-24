@@ -540,6 +540,10 @@ textarea.rmin{padding:9px 12px;line-height:1.7;resize:vertical}
             <div class="field"><input id="cfgSheet" placeholder="貼上試算表網址" aria-label="試算表網址" autocomplete="off"></div>
             <div class="rowx" style="margin-top:9px"><button type="button" class="btn" id="cfgCheck">檢查連線</button><span class="who" id="cfgSheetMsg"></span></div>
           </div>
+          <div class="box" id="permBox" hidden>
+            <h3>這一頁誰可以改</h3>
+            <div id="permList"></div>
+          </div>
         </div>
         <div class="box">
           <h3>開頭與結尾輪替</h3>
@@ -1145,7 +1149,7 @@ var VVAuth = (function(){
   function growTa(ta, min, max){ ta.style.height = 'auto'; ta.style.height = Math.min(max || 9999, Math.max(min || 62, ta.scrollHeight + 2)) + 'px'; }
   function buildCfg(){
     if (S.cfgBuilt || !S.cfg) return;
-    var cfg = S.cfg, isAdmin = !!(S.me && S.me.admin);
+    var cfg = S.cfg, isAdmin = !!(S.me && (S.me.admin || S.me.canConfig));
     $('cfgLive').checked = !!cfg.live; $('cfgRecord').checked = !!cfg.record; $('cfgRemind').value = String(cfg.remindDay || 5); $('cfgSheet').value = S.sheetUrl || '';
     $('cfgOpen').value = (cfg.openers || []).join('\n'); $('cfgClose').value = (cfg.closers || []).join('\n');
     var grows = [$('cfgOpen'), $('cfgClose')];
@@ -1153,6 +1157,25 @@ var VVAuth = (function(){
     S.growAll = function(){ grows.forEach(function(x){ growTa(x); }); };
     [].forEach.call(document.querySelectorAll('#cfgPane input,#cfgPane textarea,#cfgPane select,#cfgSave,#cfgCheck'), function(x){ x.disabled = !isAdmin; });
     S.cfgBuilt = true;
+    if (S.me && S.me.admin) loadPerm();
+  }
+  /* 這一頁誰可以改：只有管理者看得到。列出其他有這個工具的帳號，一人一個開關 */
+  async function loadPerm(){
+    var box = $('permBox'), ls = $('permList');
+    try {
+      var j = await VVAuth.call('permList'); ls.textContent = '';
+      (j.users || []).forEach(function(u){
+        var r = h('div', 'swrow main'); r.appendChild(h('span', '', u.name ? u.name + '　' + u.email : u.email));
+        var lb = h('label', 'sw'), cb = h('input'); cb.type = 'checkbox'; cb.checked = !!u.config; cb.setAttribute('aria-label', (u.name || u.email) + ' 可以改這一頁'); lb.appendChild(cb); lb.appendChild(h('i')); r.appendChild(lb); ls.appendChild(r);
+        cb.addEventListener('change', async function(){
+          var on = cb.checked; cb.disabled = true;
+          try { await VVAuth.call('permSet', { uid: u.uid, config: on }); toast(on ? '已開放' : '已收回'); }
+          catch (e) { cb.checked = !on; toast(e.message, true); }
+          cb.disabled = false;
+        });
+      });
+      box.hidden = !(j.users || []).length;
+    } catch (e) { box.hidden = true; }
   }
   async function saveCfg(){
     if (S.scnApi < 2) { toast('後端更新中，請幾分鐘後重新整理再存', true); return; }
@@ -1554,7 +1577,7 @@ var VVAuth = (function(){
   })();
 
   /* ---------- 紀錄 ---------- */
-  var ACT = { shipdays: '改出貨天數', recat: '改分類', sent: '已送出', failed: '送出失敗', dry: '試跑', human: '轉人工', skip: '免回覆', handled: '標記已處理', recorded: '登記報表', config: '改設定', 'config-live': '開啟自動發送', 'scn-add': '新增情境', 'scn-save': '修改情境', 'scn-off': '刪除情境', 'scn-on': '還原情境', 'scn-auto-on': '開啟自動回覆', 'scn-auto-off': '關閉自動回覆', 'scn-mode': '改處理方式', 'guard-on': '啟用轉人工條件', 'guard-off': '關閉轉人工條件' };
+  var ACT = { shipdays: '改出貨天數', recat: '改分類', sent: '已送出', failed: '送出失敗', dry: '試跑', human: '轉人工', skip: '免回覆', handled: '標記已處理', recorded: '登記報表', config: '改設定', 'config-live': '開啟自動發送', 'scn-add': '新增情境', 'scn-save': '修改情境', 'scn-off': '刪除情境', 'scn-on': '還原情境', 'scn-auto-on': '開啟自動回覆', 'scn-auto-off': '關閉自動回覆', 'scn-mode': '改處理方式', 'guard-on': '啟用轉人工條件', 'guard-off': '關閉轉人工條件', 'perm-on': '開放設定權限', 'perm-off': '收回設定權限' };
   var MODE_T = { auto: '自動回覆', ready: '待確認', hand: '轉人工' };
   var ACTC = { sent: 'ok', failed: 'bad', dry: 'blue', human: 'warn', recorded: 'ok', 'config-live': 'bad', 'scn-auto-on': 'bad', 'guard-off': 'bad' };
   function renderLog(){
