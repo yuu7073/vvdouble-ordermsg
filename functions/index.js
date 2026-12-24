@@ -15,10 +15,11 @@ const SHOPLINE_TOKEN = defineSecret("SHOPLINE_TOKEN"); // 與官網批次中心�
 const ANTHROPIC_KEY = defineSecret("ANTHROPIC_KEY"); // 與官網批次中心共用；AI 判讀用
 admin.initializeApp();
 
-const VERSION = "2026-12-24a";
+const VERSION = "2026-12-24b";
 const RULES_V = 18; // 判斷規則改版時加一：還沒處理的訊息會用新規則重新判一次
 const SL = "https://open.shopline.io/v1";
 const TOOL = "ordermsg";
+const PERMS = ["config", "auto", "scan"]; // /ordermsg/perm/<uid> 可以開的三項
 const MAX_AUTO_PER_SCAN = 20;
 const MAX_AI_PER_SCAN = 24;
 const MAX_AI_TRY = 3; // AI 沒回應時，隔一輪再問，最多問幾次
@@ -664,15 +665,20 @@ exports.ordermsg = onRequest(
     if (!user.admin && !user.tools[TOOL]) return res.status(403).json({ error: "這個帳號沒有這個工具的權限" });
     const adminOnly = () => { if (!user.admin) { const e = new Error("只有管理者可以操作"); e.code = 403; throw e; } };
     // 「開關與報表」那一頁：管理者，或管理者開了權限的帳號（/ordermsg/perm/<uid>/config）。規則圖上的自動回覆開關不在這個權限裡
-    const canConfig = async () => user.admin || ((await db().ref("/ordermsg/perm/" + user.uid + "/config").get()).val() === true);
+    // 另外兩項也是一個帳號一個開關：auto＝規則圖上把情境開成自動回覆，scan＝立即掃描。「一律轉人工」的開關不在這裡，只有管理者
+    let permMine = null;
+    const myPerm = async () => { if (permMine === null) permMine = (await db().ref("/ordermsg/perm/" + user.uid).get()).val() || {}; return permMine; };
+    const can = async (what) => user.admin || (await myPerm())[what] === true;
+    const canConfig = () => can("config");
     const configOnly = async () => { if (!(await canConfig())) { const e = new Error("這個帳號不能改這一頁的設定"); e.code = 403; throw e; } };
+    const permOnly = async (what, msg) => { if (!(await can(what))) { const e = new Error(msg); e.code = 403; throw e; } };
     // 有這個工具權限、但不是管理者的帳號
     const toolUsers = async () => { const all = (await db().ref("/tools/roles").get()).val() || {}; return Object.keys(all).filter((u) => all[u] && !all[u].admin && !all[u].disabled && (all[u].tools || {})[TOOL]).map((u) => ({ uid: u, email: all[u].email || "", name: all[u].name || "" })); };
 
     try {
       switch (action) {
         case "me":
-          return res.json({ ok: true, user: { email: user.email, name: user.name, admin: user.admin, canConfig: await canConfig() } });
+          return res.json({ ok: true, user: { email: user.email, name: user.name, admin: user.admin, canConfig: await canConfig(), canAuto: await can("auto"), canScan: await can("scan") } });
 
         // 對話列表：內容即時向 Shopline 讀，不存資料庫
         case "list": {
@@ -994,7 +1000,7 @@ exports.ordermsg = onRequest(
           const c = C.catOf(key, { scn });
           if (!c || c.mode !== "reply" || ["auto", "ready", "hand"].indexOf(mode) < 0) return res.status(400).json({ error: "這個情境不能改處理方式" });
           const canAuto = AUTO_KEYS().indexOf(key) >= 0 && !c.own;
-          if (mode === "auto") { adminOnly(); if (!canAuto) return res.status(400).json({ error: "這個情境不能設定自動回覆" }); }
+          if (mode === "auto") { await permOnly("auto", "這個帳號不能開自動回覆"); if (!canAuto) return res.status(400).json({ error: "這個情境不能設定自動回覆" }); }
           await db().ref("/ordermsg/scn/hand/" + key).set(mode === "hand" ? { by: user.email, at: Date.now() } : null);
           if (canAuto) await db().ref("/ordermsg/config/auto/" + key).set(mode === "auto"); // 改成待確認或轉人工，自動回覆一起關掉
           await addLog({ convId: "", orderNumber: "", cat: "", key, act: "scn-mode", to: mode, by: user.email, status: 0 });
@@ -1011,9 +1017,9 @@ exports.ordermsg = onRequest(
           return res.json(configView(await loadConfig()));
         }
 
-        // 回覆規則圖：單一類別的自動回覆開關（管理者）
+        // 回覆規則圖：單一類別的自動回覆開關（管理者，或開了 auto 權限的帳號）
         case "scnAuto": {
-          adminOnly();
+          await permOnly("auto", "這個帳號不能改自動回覆");
           const key = String(body.key || "");
           if (AUTO_KEYS().indexOf(key) < 0) return res.status(400).json({ error: "這個情境不能設定自動回覆" });
           await db().ref("/ordermsg/config/auto/" + key).set(body.on === true);
@@ -1049,15 +1055,20 @@ exports.ordermsg = onRequest(
         case "permList": {
           adminOnly();
           const us = await toolUsers(); const pm = (await db().ref("/ordermsg/perm").get()).val() || {};
-          return res.json({ ok: true, users: us.map((u) => Object.assign(u, { config: !!(pm[u.uid] && pm[u.uid].config === true) })) });
+          return res.json({ ok: true, users: us.map((u) => { const m = pm[u.uid] || {}; return Object.assign(u, { config: m.config === true, auto: m.auto === true, scan: m.scan === true }); }) });
         }
+        // 一次開關一項：what = config｜auto｜scan（舊版頁面只送 config，照舊收）
         case "permSet": {
           adminOnly();
           const us = await toolUsers(); const u = us.find((x) => x.uid === String(body.uid || ""));
           if (!u) return res.status(400).json({ error: "找不到這個帳號" });
-          await db().ref("/ordermsg/perm/" + u.uid).set(body.config === true ? { config: true, email: u.email, by: user.email, at: Date.now() } : null);
-          await addLog({ convId: "", orderNumber: "", cat: "", key: u.email, act: body.config === true ? "perm-on" : "perm-off", by: user.email, status: 0 });
-          return res.json({ ok: true, uid: u.uid, config: body.config === true });
+          const what = body.what === undefined ? "config" : String(body.what), on = body.what === undefined ? body.config === true : body.on === true;
+          if (PERMS.indexOf(what) < 0) return res.status(400).json({ error: "沒有這個權限項目" });
+          const ref = db().ref("/ordermsg/perm/" + u.uid); const cur = (await ref.get()).val() || {};
+          const next = {}; PERMS.forEach((k) => { if (k === what ? on : cur[k] === true) next[k] = true; });
+          await ref.set(Object.keys(next).length ? Object.assign(next, { email: u.email, by: user.email, at: Date.now() }) : null);
+          await addLog({ convId: "", orderNumber: "", cat: "", key: u.email, act: on ? "perm-on" : "perm-off", to: what, by: user.email, status: 0 });
+          return res.json({ ok: true, uid: u.uid, what, on, config: next.config === true, auto: next.auto === true, scan: next.scan === true });
         }
 
         // 檢查報表連不連得上（管理者）
@@ -1071,7 +1082,7 @@ exports.ordermsg = onRequest(
         }
 
         case "scan": {
-          adminOnly();
+          await permOnly("scan", "這個帳號不能按立即掃描");
           return res.json({ ok: true, result: await runScan(user.email) });
         }
 

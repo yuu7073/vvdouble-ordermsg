@@ -244,6 +244,9 @@ tr.sel td{background:var(--sel)}
 .swrow:first-of-type{border-top:0}
 .swrow span{flex:1;min-width:0}
 .swrow.main span{font-weight:700}
+.permwho{font-weight:700;padding:10px 0 2px;border-top:1px solid var(--line)}
+.permwho:first-child{border-top:0;padding-top:0}
+.permwho + .swrow{border-top:0}
 .sw{position:relative;flex:none;width:36px;height:22px}
 .sw input{position:absolute;inset:0;opacity:0;margin:0;cursor:pointer;z-index:1}
 .sw i{position:absolute;inset:0;border-radius:999px;background:var(--sw);transition:background .15s}
@@ -541,7 +544,7 @@ textarea.rmin{padding:9px 12px;line-height:1.7;resize:vertical}
             <div class="rowx" style="margin-top:9px"><button type="button" class="btn" id="cfgCheck">檢查連線</button><span class="who" id="cfgSheetMsg"></span></div>
           </div>
           <div class="box" id="permBox" hidden>
-            <h3>這一頁誰可以改</h3>
+            <h3>帳號權限</h3>
             <div id="permList"></div>
           </div>
         </div>
@@ -1159,19 +1162,25 @@ var VVAuth = (function(){
     S.cfgBuilt = true;
     if (S.me && S.me.admin) loadPerm();
   }
-  /* 這一頁誰可以改：只有管理者看得到。列出其他有這個工具的帳號，一人一個開關 */
+  /* 帳號權限：只有管理者看得到。列出其他有這個工具的帳號，每個帳號三個開關（開關與報表、開啟自動回覆、立即掃描） */
+  var PERM_ROWS = [['config', '改「開關與報表」'], ['auto', '開啟情境自動回覆'], ['scan', '立即掃描']];
   async function loadPerm(){
     var box = $('permBox'), ls = $('permList');
     try {
       var j = await VVAuth.call('permList'); ls.textContent = '';
+      var v2 = (j.users || []).some(function(u){ return u.auto !== undefined; }); // 後端還沒換新版時只有第一項，照舊的送法
       (j.users || []).forEach(function(u){
-        var r = h('div', 'swrow main'); r.appendChild(h('span', '', u.name ? u.name + '　' + u.email : u.email));
-        var lb = h('label', 'sw'), cb = h('input'); cb.type = 'checkbox'; cb.checked = !!u.config; cb.setAttribute('aria-label', (u.name || u.email) + ' 可以改這一頁'); lb.appendChild(cb); lb.appendChild(h('i')); r.appendChild(lb); ls.appendChild(r);
-        cb.addEventListener('change', async function(){
-          var on = cb.checked; cb.disabled = true;
-          try { await VVAuth.call('permSet', { uid: u.uid, config: on }); toast(on ? '已開放' : '已收回'); }
-          catch (e) { cb.checked = !on; toast(e.message, true); }
-          cb.disabled = false;
+        var who = u.name || u.email;
+        ls.appendChild(h('div', 'permwho', u.name ? u.name + '　' + u.email : u.email));
+        (v2 ? PERM_ROWS : PERM_ROWS.slice(0, 1)).forEach(function(pr){
+          var r = h('div', 'swrow'); r.appendChild(h('span', '', pr[1]));
+          var lb = h('label', 'sw'), cb = h('input'); cb.type = 'checkbox'; cb.checked = !!u[pr[0]]; cb.setAttribute('aria-label', who + ' ' + pr[1]); lb.appendChild(cb); lb.appendChild(h('i')); r.appendChild(lb); ls.appendChild(r);
+          cb.addEventListener('change', async function(){
+            var on = cb.checked; cb.disabled = true;
+            try { await VVAuth.call('permSet', v2 ? { uid: u.uid, what: pr[0], on: on } : { uid: u.uid, config: on }); toast(on ? '已開放' : '已收回'); }
+            catch (e) { cb.checked = !on; toast(e.message, true); }
+            cb.disabled = false;
+          });
         });
       });
       box.hidden = !(j.users || []).length;
@@ -1393,13 +1402,13 @@ var VVAuth = (function(){
   function openView(k, show){
     if (guardInfo(k)) { openGuard(k); return; }
     if (S.scn.off[k] || !M.pos[k]) { closePanel(); return; }
-    var c = scnInfo(k), isAdmin = !!(S.me && S.me.admin), T = (S.cfg || {}).templates || {};
+    var c = scnInfo(k), isAdmin = !!(S.me && (S.me.admin || S.me.canAuto)), T = (S.cfg || {}).templates || {};
     var p = panelStart('情境設定', k, { k: k }); M.mode = 'view';
     panelHead(p, c.name, c.st);
     prow(p, '分類', M.gl[k] || ''); prow(p, '近 7 天', c.cnt + ' 則'); prow(p, '觸發', c.trig);
     if (c.rep) prow(p, '回覆範本', c.rep);
     if (c.canMode) {
-      /* 處理方式：自動回覆（管理者才能開，要再按一次確認）｜待確認｜轉人工 */
+      /* 處理方式：自動回覆（管理者或開了權限的帳號才能開，要再按一次確認）｜待確認｜轉人工 */
       var cur = c.hand ? 'hand' : c.st === 'auto' ? 'auto' : 'ready';
       var mr = h('div', 'rmrow rmauto'); mr.appendChild(h('span', '', '處理方式'));
       var sg = h('div', 'seg'), mb = [];
@@ -1577,7 +1586,8 @@ var VVAuth = (function(){
   })();
 
   /* ---------- 紀錄 ---------- */
-  var ACT = { shipdays: '改出貨天數', recat: '改分類', sent: '已送出', failed: '送出失敗', dry: '試跑', human: '轉人工', skip: '免回覆', handled: '標記已處理', recorded: '登記報表', config: '改設定', 'config-live': '開啟自動發送', 'scn-add': '新增情境', 'scn-save': '修改情境', 'scn-off': '刪除情境', 'scn-on': '還原情境', 'scn-auto-on': '開啟自動回覆', 'scn-auto-off': '關閉自動回覆', 'scn-mode': '改處理方式', 'guard-on': '啟用轉人工條件', 'guard-off': '關閉轉人工條件', 'perm-on': '開放設定權限', 'perm-off': '收回設定權限' };
+  var ACT = { shipdays: '改出貨天數', recat: '改分類', sent: '已送出', failed: '送出失敗', dry: '試跑', human: '轉人工', skip: '免回覆', handled: '標記已處理', recorded: '登記報表', config: '改設定', 'config-live': '開啟自動發送', 'scn-add': '新增情境', 'scn-save': '修改情境', 'scn-off': '刪除情境', 'scn-on': '還原情境', 'scn-auto-on': '開啟自動回覆', 'scn-auto-off': '關閉自動回覆', 'scn-mode': '改處理方式', 'guard-on': '啟用轉人工條件', 'guard-off': '關閉轉人工條件', 'perm-on': '開放權限', 'perm-off': '收回權限' };
+  var PERM_T = { config: '開關與報表', auto: '自動回覆', scan: '立即掃描' };
   var MODE_T = { auto: '自動回覆', ready: '待確認', hand: '轉人工' };
   var ACTC = { sent: 'ok', failed: 'bad', dry: 'blue', human: 'warn', recorded: 'ok', 'config-live': 'bad', 'scn-auto-on': 'bad', 'guard-off': 'bad' };
   function renderLog(){
@@ -1589,7 +1599,7 @@ var VVAuth = (function(){
     rows.forEach(function(r){
       var tr = h('tr'); tr.appendChild(h('td', 'nw', fmt(r.at))); tr.appendChild(h('td', 'nw', r.orderNumber || ''));
       var lk = r.cat || r.key || ''; tr.appendChild(h('td', '', S.noticeLabels[lk] || (S.cats[lk] || {}).label || (guardInfo(lk) || {}).name || lk));
-      var a = h('td', 'nw'); a.appendChild(h('span', 'pill ' + (ACTC[r.act] || ''), (ACT[r.act] || r.act || '') + (r.op === 'cancel' ? (r.act === 'sent' ? '・已取消訂單' : '・取消訂單') : '') + (r.act === 'failed' && r.status ? ' ' + r.status : '') + (r.act === 'shipdays' && r.to ? ' ' + r.to : '') + (r.act === 'scn-mode' && MODE_T[r.to] ? '・' + MODE_T[r.to] : ''))); tr.appendChild(a);
+      var a = h('td', 'nw'); a.appendChild(h('span', 'pill ' + (ACTC[r.act] || ''), (ACT[r.act] || r.act || '') + (r.op === 'cancel' ? (r.act === 'sent' ? '・已取消訂單' : '・取消訂單') : '') + (r.act === 'failed' && r.status ? ' ' + r.status : '') + (r.act === 'shipdays' && r.to ? ' ' + r.to : '') + (r.act === 'scn-mode' && MODE_T[r.to] ? '・' + MODE_T[r.to] : '') + ((r.act === 'perm-on' || r.act === 'perm-off') ? '・' + (PERM_T[r.to] || PERM_T.config) : ''))); tr.appendChild(a);
       tr.appendChild(h('td', 'nw', r.rec === 'added' ? '新增' : r.rec === 'updated' ? '補上匯款資料' : r.rec === 'exists' ? '已有' : r.rec === 'failed' ? '失敗' : r.rec === 'skipped' ? '帳號對不上未登記' : ''));
       tr.appendChild(h('td', 'nw', r.by || '')); tb.appendChild(tr);
     });
@@ -1631,7 +1641,7 @@ var VVAuth = (function(){
 
   VVAuth.ready(async function(me){
     S.me = me; var nm = me.name || me.email || ''; $('who').textContent = nm; $('meBtn').textContent = (nm.trim().charAt(0) || 'V').toUpperCase();
-    if (!me.admin) $('btnScan').hidden = true;
+    if (!me.admin && !me.canScan) $('btnScan').hidden = true;
     emptyDetail();
     try { applyConfig(await VVAuth.call('config')); } catch (e) { toast(e.message, true); }
     renderShip();
